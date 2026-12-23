@@ -1,11 +1,12 @@
-﻿using System;
+﻿using NAudio.Midi;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
-using NAudio.Midi;
 
 namespace cPlayer
 {
@@ -77,13 +78,488 @@ namespace cPlayer
             }
         }
 
+        public void ApplyProTuning(ProInstrumentTrack instrument, string tuning)
+        {
+            if (instrument == null)
+                return;
+
+            int[] standard = instrument.StringCount == 6
+                ? new[] { 40, 45, 50, 55, 59, 64 }
+                : new[] { 28, 33, 38, 43 };
+
+            instrument.Tuning = standard;
+
+            if (!string.IsNullOrWhiteSpace(tuning))
+            {
+                var values = Regex.Matches(tuning, @"[-+]?\d+");
+
+                if (values.Count == standard.Length)
+                {
+                    for (int i = 0; i < standard.Length; i++)
+                    {
+                        if (int.TryParse(values[i].Value, out int offset))
+                        {
+                            instrument.Tuning[i] += offset;
+                        }
+                    }
+                }
+            }
+
+            UpdateProChordNames(instrument);
+            BuildProArpeggioShapes(instrument);
+        }
+
+        private ProInstrumentTrack ReadProInstrument(
+            string baseTrackName, string instrumentName,
+            int stringCount)
+        {
+            // Prefer the 22-fret arrangement.
+            var preferred = ReadProInstrumentTrack(
+                baseTrackName + "_22",
+                instrumentName, stringCount, 22);
+
+            if (preferred.ChartedNotes.Count > 0)
+                return preferred;
+
+            // Fall back to the 17-fret arrangement.
+            return ReadProInstrumentTrack(
+                baseTrackName,
+                instrumentName, stringCount, 17);
+        }
+
+        private ProInstrumentTrack ReadProInstrumentTrack(
+            string trackName, string instrumentName,
+            int stringCount, int fretCount)
+        {
+            var result = new ProInstrumentTrack
+            {
+                Name = instrumentName,
+                StringCount = stringCount,
+                FretCount = fretCount,
+                SourceTrack = trackName,
+                Tuning = stringCount == 6
+                ? new[] { 40, 45, 50, 55, 59, 64 }
+                : new[] { 28, 33, 38, 43 }
+            };
+
+            IList<MidiEvent> track = null;
+
+            for (int i = 0; i < MIDIFile.Tracks; i++)
+            {
+                var name = MIDIFile[i]
+                    .OfType<TextEvent>()
+                    .FirstOrDefault(e =>
+                        e.MetaEventType ==
+                        MetaEventType.SequenceTrackName);
+
+                if (name == null)
+                    continue;
+
+                if (!name.Text.Trim().Equals(trackName,
+                    StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                track = MIDIFile[i];
+                break;
+            }
+
+            if (track == null)
+                return result;
+
+            result.Overdrive = GetSpecialMarker(track, 116);
+            result.Solos = GetSpecialMarker(track, 115);
+
+            var hopos = GetSpecialMarker(track, 102);
+            var slides = track.OfType<NoteOnEvent>().Where(n => n.Velocity > 0 && n.NoteNumber == 103).ToList();
+
+            result.Arpeggios = GetSpecialMarker(track, 104);
+            result.Tremolos = GetSpecialMarker(track, 126);
+            result.Trills = GetSpecialMarker(track, 127);
+
+            foreach (var midiEvent in track)
+            {
+                var note = midiEvent as NoteOnEvent;
+
+                if (note == null || note.Velocity <= 0)
+                    continue;
+
+                // Expert playable notes only.
+                if (note.NoteNumber < 96 ||
+                    note.NoteNumber > 101)
+                    continue;
+
+                int stringIndex = note.NoteNumber - 96;
+
+                if (stringIndex >= stringCount)
+                    continue;
+
+                int fret = note.Velocity - 100;
+
+                // NAudio channels are 1-based.
+                int channel = note.Channel;
+
+                bool muted = channel == 4;
+
+                if (!muted && (fret < 0 || fret > fretCount))
+                    continue;
+
+                double start = GetRealtime(note.AbsoluteTime);
+
+                double end = GetRealtime(
+                    note.AbsoluteTime + note.NoteLength);
+
+                var slideMarker = slides.FirstOrDefault(s =>
+                s.AbsoluteTime <= note.AbsoluteTime &&
+                s.AbsoluteTime + s.NoteLength > note.AbsoluteTime);
+
+                var proNote = new ProInstrumentNote
+                {
+                    StringIndex = stringIndex,
+                    Fret = muted && (fret < 0 || fret > fretCount)
+                        ? -1 : fret,
+
+                    NoteStart = start,
+                    NoteEnd = end,
+                    Ticks = note.AbsoluteTime,
+
+                    MidiChannel = channel,
+                    MidiVelocity = note.Velocity,
+
+                    IsGhost = channel == 2,
+                    IsMuted = muted,
+                    IsTap = channel == 5,
+                    IsHarmonic = channel == 6,
+
+                    IsHOPO = hopos.Any(m =>
+                        m.MarkerBegin <= start &&
+                        m.MarkerEnd > start),
+
+                    IsSlide = slideMarker != null,
+
+                    IsReverseSlide = slideMarker != null &&
+                    slideMarker.Channel == 12,
+
+                    IsBend = channel == 3,
+
+                    IsPinchHarmonic = channel == 7,
+
+                    HasOD = result.Overdrive.Any(m =>
+                        m.MarkerBegin <= start &&
+                        m.MarkerEnd >= end),
+                    
+                    IsTremolo = result.Tremolos.Any(m =>
+                    m.MarkerBegin <= start &&
+                    m.MarkerEnd > start),
+
+                    IsTrill = result.Trills.Any(m =>
+                        m.MarkerBegin <= start &&
+                        m.MarkerEnd > start),
+                };
+
+                result.ChartedNotes.Add(proNote);
+            }
+
+            result.ChartedNotes = result.ChartedNotes
+                .OrderBy(n => n.Ticks)
+                .ThenBy(n => n.StringIndex)
+                .ToList();
+
+            // Group notes sharing the same MIDI tick.
+            foreach (var group in result.ChartedNotes
+                .GroupBy(n => n.Ticks))
+            {
+                var notes = group.ToList();
+
+                double start = notes.Min(n => n.NoteStart);
+                double end = notes.Max(n => n.NoteEnd);
+
+                // RB3 treats a chord as muted when any
+                // playable string in that chord is muted.
+                bool mutedChord = notes.Any(n =>
+                    n.IsMuted && !n.IsGhost);
+
+                if (mutedChord)
+                {
+                    foreach (var note in notes)
+                    {
+                        if (!note.IsGhost)
+                            note.IsMuted = true;
+                    }
+                }
+
+                result.Events.Add(new ProInstrumentEvent
+                {
+                    Ticks = group.Key,
+                    NoteStart = start,
+                    NoteEnd = end,
+                    Notes = notes,
+
+                    IsArpeggio = result.Arpeggios.Any(m =>
+                        m.MarkerBegin <= start &&
+                        m.MarkerEnd > start),
+
+                    IsTremolo = notes.Any(n => n.IsTremolo),
+
+                    IsTrill = notes.Any(n => n.IsTrill),
+
+                    IsSolo = result.Solos.Any(m =>
+                        m.MarkerBegin <= start &&
+                        m.MarkerEnd > start)
+                });
+            }
+
+            ReadProChordMarkers(result, track);
+            ResolveProSlideDirections(result);
+            UpdateProChordNames(result);
+            BuildProArpeggioShapes(result);
+
+            return result;
+        }
+
+        private ProInstrumentNote GetProSlideReference(ProInstrumentEvent chartEvent)
+        {
+            var playableNotes = chartEvent.Notes
+                .Where(n =>
+                    !n.IsMuted &&
+                    !n.IsGhost &&
+                    n.Fret >= 0)
+                .OrderBy(n => n.StringIndex)
+                .ToList();
+
+            return playableNotes.FirstOrDefault(n => n.Fret > 0)
+                ?? playableNotes.FirstOrDefault();
+        }
+
+        public void UpdateProChordNames(ProInstrumentTrack instrument)
+        {
+            foreach (var chartEvent in instrument.Events)
+            {
+                chartEvent.ChordName =
+                    ProChordNames.GetChordName(
+                        chartEvent, instrument.Tuning);
+            }
+        }
+
+        private void BuildProArpeggioShapes(
+        ProInstrumentTrack instrument)
+        {
+            instrument.ArpeggioShapes.Clear();
+
+            if (instrument.Arpeggios.Count == 0 ||
+                instrument.Events.Count == 0)
+                return;
+
+            foreach (var marker in instrument.Arpeggios
+                .OrderBy(m => m.MarkerBegin))
+            {
+                // Locate the authored base chord.
+                // Allow a tiny tolerance for floating-point timing.
+                var baseEvent = instrument.Events
+                    .FirstOrDefault(e =>
+                        Math.Abs(e.NoteStart - marker.MarkerBegin)
+                            <= 0.001 &&
+                        e.Notes.Any(n => n.IsGhost));
+
+                if (baseEvent == null)
+                    continue;
+
+                int[] frets = Enumerable
+                    .Repeat(-1, instrument.StringCount)
+                    .ToArray();
+
+                var shapeNotes = new List<ProInstrumentNote>();
+
+                foreach (var note in baseEvent.Notes)
+                {
+                    if (note.IsMuted ||
+                        note.Fret < 0 ||
+                        note.StringIndex < 0 ||
+                        note.StringIndex >= instrument.StringCount)
+                        continue;
+
+                    frets[note.StringIndex] = note.Fret;
+
+                    // Create a temporary playable representation
+                    // for calculating the full chord name.
+                    shapeNotes.Add(new ProInstrumentNote
+                    {
+                        StringIndex = note.StringIndex,
+                        Fret = note.Fret
+                    });
+                }
+
+                if (shapeNotes.Count < 2)
+                    continue;
+
+                var shapeEvent = new ProInstrumentEvent
+                {
+                    Notes = shapeNotes,
+                    ChordRoot = baseEvent.ChordRoot,
+                    PreferFlats = baseEvent.PreferFlats,
+                    IsSlashChord = baseEvent.IsSlashChord,
+                    HideChordName = baseEvent.HideChordName,
+                    AuthoredChordName = baseEvent.AuthoredChordName
+                };
+
+                string chordName = ProChordNames.GetChordName(
+                    shapeEvent, instrument.Tuning);
+
+                instrument.ArpeggioShapes.Add(
+                    new ProArpeggioShape
+                    {
+                        Start = marker.MarkerBegin,
+                        End = marker.MarkerEnd,
+                        Frets = frets,
+                        ChordName = chordName
+                    });
+            }
+        }
+
+        private void ResolveProSlideDirections(ProInstrumentTrack instrument)
+        {
+            long sixteenthTicks = TicksPerQuarter / 4;
+
+            for (int i = 0; i < instrument.Events.Count; i++)
+            {
+                var current = instrument.Events[i];
+
+                var slidingNotes = current.Notes
+                    .Where(n =>
+                        n.IsSlide &&
+                        !n.IsMuted &&
+                        !n.IsGhost &&
+                        n.Fret >= 0)
+                    .ToList();
+
+                if (slidingNotes.Count == 0)
+                    continue;
+
+                var reference = GetProSlideReference(current);
+
+                if (reference == null)
+                    continue;
+
+                // Default RB3 slide direction.
+                int direction = reference.Fret <= 7 ? 1 : -1;
+
+                if (i + 1 < instrument.Events.Count)
+                {
+                    var next = instrument.Events[i + 1];
+
+                    double tolerance = GetRealtime(
+                        next.Ticks + sixteenthTicks) -
+                        GetRealtime(next.Ticks);
+
+                    if (Math.Abs(
+                        next.NoteStart - reference.NoteEnd)
+                        <= tolerance)
+                    {
+                        var target = GetProSlideReference(next);
+
+                        if (target != null)
+                        {
+                            direction = target.Fret >
+                                reference.Fret ? 1 : -1;
+                        }
+                    }
+                }
+
+                foreach (var note in slidingNotes)
+                {
+                    note.SlideDirection = note.IsReverseSlide
+                        ? -direction
+                        : direction;
+                }
+            }
+        }
+
+        private void ReadProChordMarkers(
+    ProInstrumentTrack instrument,
+    IList<MidiEvent> track)
+        {
+            var roots = track
+                .OfType<NoteOnEvent>()
+                .Where(n => n.Velocity > 0 &&
+                            n.NoteNumber >= 4 &&
+                            n.NoteNumber <= 15)
+                .OrderBy(n => n.AbsoluteTime)
+                .ToList();
+
+            var hideMarkers = GetSpecialMarker(track, 17);
+            var slashMarkers = GetSpecialMarker(track, 16);
+            var flatMarkers = GetSpecialMarker(track, 18);
+
+            var overrides = track
+                .OfType<TextEvent>()
+                .Where(t => !string.IsNullOrEmpty(t.Text) &&
+                    t.Text.StartsWith(
+                        "[chrd3 ",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    t.Text.EndsWith("]"))
+                .ToList();
+
+            foreach (var chartEvent in instrument.Events)
+            {
+                if (!chartEvent.IsChord)
+                    continue;
+
+                // Root markers use running status.
+                var root = roots.LastOrDefault(r =>
+                    r.AbsoluteTime <= chartEvent.Ticks);
+
+                if (root != null)
+                {
+                    chartEvent.ChordRoot =
+                        root.NoteNumber % 12;
+                }
+
+                double time = chartEvent.NoteStart;
+
+                chartEvent.HideChordName = hideMarkers.Any(m =>
+                    m.MarkerBegin <= time &&
+                    m.MarkerEnd > time);
+
+                chartEvent.IsSlashChord = slashMarkers.Any(m =>
+                    m.MarkerBegin <= time &&
+                    m.MarkerEnd > time);
+
+                chartEvent.PreferFlats = flatMarkers.Any(m =>
+                    m.MarkerBegin <= time &&
+                    m.MarkerEnd > time);
+
+                var chordOverride = overrides.LastOrDefault(t =>
+                    t.AbsoluteTime == chartEvent.Ticks);
+
+                if (chordOverride != null)
+                {
+                    string name = chordOverride.Text
+                        .Substring(7, chordOverride.Text.Length - 8)
+                        .Replace("<gtr>", "")
+                        .Replace("</gtr>", "")
+                        .Trim();
+
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        // An explicitly blank override suppresses
+                        // automatic chord naming.
+                        chartEvent.HideChordName = true;
+                        chartEvent.AuthoredChordName = "";
+                    }
+                    else
+                    {
+                        chartEvent.AuthoredChordName = name;
+                    }
+                }
+            }
+        }
+
         private List<SpecialMarker> GetSpecialMarker(IEnumerable<MidiEvent> track, int marker_note)
         {
             var markers = (from notes in track where notes.CommandCode == MidiCommandCode.NoteOn select (NoteOnEvent)notes into note where note.Velocity > 0 && note.NoteNumber == marker_note let time = GetRealtime(note.AbsoluteTime) let end = GetRealtime(note.AbsoluteTime + note.NoteLength) select new SpecialMarker { MarkerBegin = time, MarkerEnd = end }).ToList();            
             return markers;
         }        
 
-        public bool ReadMIDIFile(string midi, int HOPOThreshhold, bool output_info = true)
+        public bool ReadMIDIFile(string midi, int HOPOThreshhold, bool output_info, bool isSoundSystem)
         {
             if (!File.Exists(midi)) return false;
             var Tools = new NemoTools();
@@ -91,7 +567,7 @@ namespace cPlayer
             MIDIFile = null;
             if (Path.GetExtension(midi).Equals(".chart"))
             {
-                MIDIFile = ChartToRockBandMidi.ConvertChartToMidi(midi);
+                MIDIFile = ChartToRockBandMidi.ConvertChartToMidi(midi, isSoundSystem);
                 var chartMidPath = Path.Combine(Path.GetDirectoryName(midi), "notes.mid");
                 MidiFile.Export(chartMidPath, MIDIFile);
                 midi = chartMidPath;
@@ -103,6 +579,12 @@ namespace cPlayer
                 TicksPerQuarter = MIDIFile.DeltaTicksPerQuarterNote;
                 BuildTempoList();
                 BuildTimeSignatureList();
+                if (output_info)
+                {
+                    MIDIInfo.ProGuitar = ReadProInstrument("PART REAL_GUITAR", "Pro Guitar", 6);
+
+                    MIDIInfo.ProBass = ReadProInstrument("PART REAL_BASS", "Pro Bass", 4);
+                }                
                 var didFNFProVocals = false;
                 for (var i = 0; i < MIDIFile.Tracks; i++)
                 {
@@ -472,9 +954,29 @@ namespace cPlayer
                         CheckMIDITrack(MIDIFile[i], MIDIInfo.Vocals, MIDIInfo.Vocals.ValidNotes, out toAdd);
                         if (!output_info) continue;
                         MIDIInfo.Vocals.ChartedNotes.AddRange(toAdd);
-                        MIDIInfo.Vocals.NoteRange = MIDIInfo.GetNoteVariety(MIDIInfo.Vocals.ChartedNotes);
+                        if (MIDIInfo.Vocals.ChartedNotes.Any())
+                        {
+                            MIDIInfo.Vocals.NoteRange = MIDIInfo.GetNoteVariety(
+                                MIDIInfo.Vocals.ChartedNotes);
+                        }
                         GetPhraseMarkers(MIDIFile[i], InternalPhrasesVocals);
-                        GetInternalLyrics(MIDIFile[i], 0, InternalPhrasesVocals);
+                        GetInternalLyrics(MIDIFile[i], 0, InternalPhrasesVocals);                        
+                        // Support lyrics-only MIDI tracks.
+                        if (!InternalVocalNotes.Any())
+                        {
+                            foreach (var lyric in InternalVocals.Lyrics)
+                            {
+                                var phrase = InternalPhrasesVocals.Phrases
+                                    .FirstOrDefault(p =>
+                                        p.PhraseStart <= lyric.Start &&
+                                        p.PhraseEnd > lyric.Start);
+
+                                if (phrase == null) continue;
+
+                                lyric.End = phrase.PhraseEnd;
+                                lyric.Duration = lyric.End - lyric.Start;
+                            }
+                        }
                         MIDIInfo.UsesPercussion = SongUsesPercussion(MIDIFile[i]);
 
                         //only do this if we have exact match of lyrics and vocal notes
@@ -1158,6 +1660,9 @@ namespace cPlayer
         public MIDITrack Harm1 { get; set; }
         public MIDITrack Harm2 { get; set; }
         public MIDITrack Harm3 { get; set; }
+        public ProInstrumentTrack ProGuitar { get; set; }
+        public ProInstrumentTrack ProBass { get; set; }
+        public ProInstrumentTrack ProRhythm { get; set; }
         public double AverageBPM { get; set; }
         public bool UsesPercussion { get; set; }
 
@@ -1187,6 +1692,23 @@ namespace cPlayer
             DiscoFlips = new List<SpecialMarker>();
             AverageBPM = 0.0;
             UsesPercussion = false;
+            ProGuitar = new ProInstrumentTrack
+            {
+                Name = "Pro Guitar",
+                StringCount = 6
+            };
+
+            ProBass = new ProInstrumentTrack
+            {
+                Name = "Pro Bass",
+                StringCount = 4
+            };
+
+            ProRhythm = new ProInstrumentTrack
+            {
+                Name = "Pro Rhythm",
+                StringCount = 6
+            };
         }
 
         public int GetTrackCount()
@@ -1216,6 +1738,18 @@ namespace cPlayer
             if (Vocals.ChartedNotes.Any())
             {
                 tracks += tall;
+            }
+            if (ProBass.ChartedNotes.Any())
+            {
+                tracks++;
+            }
+            if (ProGuitar.ChartedNotes.Any())
+            {
+                tracks++;
+            }
+            if (ProRhythm.ChartedNotes.Any())
+            {
+                tracks++;
             }
             return tracks;
         }

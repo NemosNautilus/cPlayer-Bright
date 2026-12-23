@@ -23,12 +23,24 @@ namespace cPlayer
         private readonly Graphics spectrumGraphics;
 
 
-        public AudioMixer(frmMain mainForm, Song song)
+        public AudioMixer(frmMain mainForm, Song song, bool isProSong)
         {
             InitializeComponent();
             MainForm = mainForm;
             PlayingSong = song;
             spectrumGraphics = picSpectrum.CreateGraphics();
+
+            if (isProSong)
+            {
+                AdjustForBandFuse();
+            }
+        }
+
+        private void AdjustForBandFuse()
+        {
+            chkGuitar.Text = "Lead Gtr";
+            chkKeys.Text = "Rhythm Gtr";
+            chkBass.Text = "Bass Gtr";
         }
 
         private void AudioMixer_Shown(object sender, EventArgs e)

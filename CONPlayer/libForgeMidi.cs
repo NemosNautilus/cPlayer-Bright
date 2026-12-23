@@ -3267,63 +3267,66 @@ namespace LibForge.Midi
         {
             return new RBMidReader(s).Read();
         }
-        public RBMidReader(Stream s) : base(s) { }
+        public RBMidReader(Stream s) : base(s) { }               
 
-        const uint MaxInstTracks = 10;
-        const uint MaxKeysAnimTracks = 2;
-        const uint MaxVocalTracks = 4;
         public override RBMid Read()
         {
             var r = new RBMid();
             r.Format = Int();
-            if (r.Format != RBMid.FORMAT_RB4 && r.Format != RBMid.FORMAT_RBVR)
-            {
-                throw new Exception($"Invalid magic number (expected 10 or 2f, got {r.Format:X}");
-            }
-            r.Lyrics = Arr(ReadLyrics, MaxInstTracks);
-            var numTracks = (uint)r.Lyrics.Length;
-            r.DrumFills = Arr(ReadDrumFills, numTracks);
-            r.Anims = Arr(ReadAnims, numTracks);
-            r.ProMarkers = Arr(ReadMarkers, numTracks);
-            r.LaneMarkers = Arr(ReadUnktrack, numTracks);
-            r.TrillMarkers = Arr(ReadUnktrack2, numTracks);
-            r.DrumMixes = Arr(ReadDrumMixes, numTracks);
-            r.GemTracks = Arr(ReadGemTracks, numTracks);
-            r.OverdriveSoloSections = Arr(ReadOverdrives, numTracks);
-            r.VocalTracks = Arr(ReadVocalTrack, MaxVocalTracks);
-            r.UnknownOne = Check(Int(), 1);
-            r.UnknownNegOne = Check(Int(), -1);
-            r.UnknownHundred = Check(Float(), 100f);
-            r.Unknown4 = Arr(ReadUnkstruct1);
-            r.VocalRange = Arr(ReadVocalTrackRange);
-            r.HopoThreshold = Int();
-            r.NumPlayableTracks = Check(UInt(), numTracks);
-            r.FinalEventTick = UInt();
-            if (r.Format == RBMid.FORMAT_RBVR)
-            {
-                r.UnkVrTick = UInt();
-            }
-            r.UnknownZeroByte = Check(Byte(), (byte)0);
-            r.PreviewStartMillis = Float();
-            r.PreviewEndMillis = Float();
-            r.HandMaps = Arr(() => Arr(ReadMap), numTracks);
-            r.GuitarLeftHandPos = Arr(() => Arr(ReadHandPos), numTracks);
-            r.StrumMaps = Arr(() => Arr(ReadMap), numTracks);
 
-            r.MarkupSoloNotes1 = Arr(ReadMarkupSoloNotes);
-            r.MarkupLoop1 = Arr(ReadTwoTicks);
-            r.MarkupChords1 = Arr(ReadMarkupChord);
-            r.MarkupSoloNotes2 = Arr(ReadMarkupSoloNotes);
-            r.MarkupSoloNotes3 = Arr(ReadMarkupSoloNotes);
-            r.MarkupLoop2 = Arr(ReadTwoTicks);
+            s.Position = FindMidiResourceOffset();
 
-            if (r.Format == RBMid.FORMAT_RBVR)
-            {
-                r.VREvents = ReadVREvents();
-            }
             new MidiFileResourceReader(s).Read(r);
+
             return r;
         }
+
+        private long FindMidiResourceOffset()
+        {
+            s.Position = 0;
+
+            byte[] data;
+
+            using (var reader = new BinaryReader(
+                s, System.Text.Encoding.UTF8, true))
+            {
+                data = reader.ReadBytes(checked((int)s.Length));
+            }
+
+            for (int i = 4; i <= data.Length - 21; i++)
+            {
+                // MIDI resource magic
+                if (data[i] != 0x02 ||
+                    data[i + 1] != 0 ||
+                    data[i + 2] != 0 ||
+                    data[i + 3] != 0)
+                    continue;
+
+                // Last track final tick
+                uint finalTick = BitConverter.ToUInt32(data, i + 4);
+
+                if (finalTick == 0 || finalTick > 10000000)
+                    continue;
+
+                // MIDI track count
+                uint trackCount = BitConverter.ToUInt32(data, i + 8);
+
+                if (trackCount == 0 || trackCount > 100)
+                    continue;
+
+                // First track signature
+                if (data[i + 12] != 0x01)
+                    continue;
+
+                if (BitConverter.ToInt32(data, i + 13) != -1)
+                    continue;
+
+                return i;
+            }
+
+            throw new InvalidDataException("Could not locate embedded MIDI resource.");
+        }
+                
         private RBMid.TICKTEXT ReadTickText() => new RBMid.TICKTEXT
         {
             Tick = UInt(),

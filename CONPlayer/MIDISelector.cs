@@ -1,5 +1,4 @@
-﻿using DevExpress.XtraEditors.Drawing;
-using System;
+﻿using System;
 using System.Windows.Forms;
 
 namespace cPlayer
@@ -8,20 +7,23 @@ namespace cPlayer
     {
         private readonly frmMain MainForm;
         private bool loading;
+        readonly bool isBandFuse;
 
-        public MIDISelector(frmMain xParent)
+        public MIDISelector(frmMain xParent, bool bandFuse)
         {
             InitializeComponent();
             MainForm = xParent;
-            ControlBox = false;
+            isBandFuse = bandFuse;
         }
 
         private void MIDISelector_Shown(object sender, EventArgs e)
         {
             loading = true;
-            chkDrums.Checked = MainForm.doMIDIDrums;
-            chkBass.Checked = MainForm.doMIDIBass;
-            chkGuitar.Checked = MainForm.doMIDIGuitar;
+            radioProDrums.Checked = MainForm.doMIDIDrums;
+            radioBass.Checked = MainForm.doMIDIBass;
+            radioProBass.Checked = MainForm.doMIDIProBass;
+            radioGuitar.Checked = MainForm.doMIDIGuitar;
+            radioProGuitar.Checked = MainForm.doMIDIProGuitar;
             radioVocals.Checked = MainForm.doMIDIVocals;
             radioHarms.Checked = MainForm.doMIDIHarmonies;
             radioNoVocals.Checked = MainForm.doMIDINoVocals;
@@ -36,60 +38,110 @@ namespace cPlayer
             chkHighlightSolos.Checked = MainForm.doMIDIHighlightSolos;
             chkBWKeys.Checked = MainForm.doMIDIBWKeys;
             chkHarmColorOnVocals.Checked = MainForm.doMIDIHarm1onVocals;
+            radioStatic.Checked = MainForm.doStaticLyrics;
+            radioScrolling.Checked = MainForm.doScrollingLyrics;
+            radioKaraoke.Checked = MainForm.doKaraokeLyrics;
+            radioWhole.Checked = MainForm.doWholeWordsLyrics;
+            radioNone.Checked = !radioStatic.Checked && !radioScrolling.Checked && !radioKaraoke.Checked;
+            radioGame.Checked = !radioWhole.Checked;
+            radioHarmonies.Checked = MainForm.doHarmonyLyrics;
+            radioPartVocals.Checked = !radioHarmonies.Checked;
+            UpdatePanels();
+            if (isBandFuse)
+            {
+                AdjustForBandFuse();
+            }
             loading = false;
         }
 
-        private void CheckAll(bool enabled)
+        private void AdjustForBandFuse()
+        {
+            radioProDrums.Checked = false;
+            radioProDrums.Enabled = false;
+            radioNoDrums.Checked = false;
+            radioNoDrums.Enabled = false;
+            radioProGuitar.Text = "Lead Gtr";
+            radioGuitar.Visible = false;
+            radioNoGuitar.Text = "No Lead";
+            radioProBass.Text = "Bass Gtr";
+            radioBass.Visible = false;
+            radioProKeys.Text = "Rhythm Gtr";
+            radioKeys.Visible = false;
+            radioNoKeys.Text = "No Rhythm";
+            btnFiveLane.Visible = false;
+        }
+
+        private void EnableAll(bool enabled)
         {
             if (!enabled)
             {
-                chkDrums.Checked = enabled;
-                chkBass.Checked = enabled;
-                chkGuitar.Checked = enabled;
-                radioHarms.Checked = enabled;
-                radioProKeys.Checked = enabled;
-                radioVocals.Checked = enabled;
-                radioNoVocals.Checked = enabled;
-                radioKeys.Checked = enabled;
-                radioNoKeys.Checked = enabled;
+                if (!isBandFuse)
+                {
+                    radioProDrums.Checked = false;
+                    radioNoDrums.Checked = true;
+                }
+                radioProGuitar.Checked = false;
+                radioGuitar.Checked = false;
+                radioNoGuitar.Checked = true;
+                radioProBass.Checked = false;
+                radioBass.Checked = false;
+                radioNoBass.Checked = true;
+                radioProKeys.Checked = false;
+                radioKeys.Checked = false;
+                radioNoKeys.Checked = true;
+                radioHarms.Checked = false;
+                radioVocals.Checked = false;
+                radioNoVocals.Checked = true;
             }
-
-            if (!enabled) return;
-            chkDrums.Checked = enabled;
-            chkBass.Checked = enabled;
-            chkGuitar.Checked = enabled;
-            radioHarms.Checked = enabled;
-            radioProKeys.Checked = enabled;
+            else
+            {
+                if (!isBandFuse)
+                {
+                    radioProDrums.Checked = true;
+                    radioNoDrums.Checked = false;
+                }
+                radioProGuitar.Checked = true;
+                radioGuitar.Checked = false;
+                radioNoGuitar.Checked = false;
+                radioProBass.Checked = true;
+                radioBass.Checked = false;
+                radioNoBass.Checked = false;
+                radioProKeys.Checked = true;
+                radioKeys.Checked = false;
+                radioNoKeys.Checked = false;
+                radioHarms.Checked = true;
+                radioVocals.Checked = false;
+                radioNoVocals.Checked = false;
+                radioProDrums.Checked = true;
+                radioNoDrums.Checked = false;
+            }
         }
 
         private void btnAll_Click(object sender, EventArgs e)
         {
-            CheckAll(true);
+            EnableAll(true);
             UpdateMIDITracks();
         }
 
         private void btnNone_Click(object sender, EventArgs e)
         {
-            CheckAll(false);
+            EnableAll(false);
             UpdateMIDITracks();
         }
         
         private void UpdateMIDITracks()
         {
             MainForm.ClearVisuals();
-            MainForm.doMIDIDrums = chkDrums.Checked;
-            MainForm.doMIDIBass = chkBass.Checked;
-            MainForm.doMIDIGuitar = chkGuitar.Checked;
+            MainForm.doMIDIDrums = radioProDrums.Checked;
+            MainForm.doMIDIBass = radioBass.Checked;
+            MainForm.doMIDIProBass = radioProBass.Checked;
+            MainForm.doMIDIGuitar = radioGuitar.Checked;
+            MainForm.doMIDIProGuitar = radioProGuitar.Checked;
             MainForm.doMIDIVocals = radioVocals.Checked;
             MainForm.doMIDIHarmonies = radioHarms.Checked;
             MainForm.doMIDINoVocals = radioNoVocals.Checked;
             MainForm.doMIDIKeys = radioKeys.Checked;
-            MainForm.doMIDIProKeys = radioProKeys.Checked;
-        }
-
-        private void chkDrums_MouseUp(object sender, MouseEventArgs e)
-        {
-            UpdateMIDITracks();
+            MainForm.doMIDIProKeys = radioProKeys.Checked;//also works for rhythm guitar
         }
 
         private void chkNameTracks_CheckedChanged(object sender, EventArgs e)
@@ -168,6 +220,63 @@ namespace cPlayer
             MainForm.doMIDIHarmonies = radioHarms.Checked;
             MainForm.doMIDIVocals = radioVocals.Checked;
             MainForm.doMIDINoVocals = radioNoVocals.Checked;
-        }        
+        }
+
+        private void radioProDrums_CheckedChanged(object sender, EventArgs e)
+        {
+            if (loading) return;
+            UpdateMIDITracks();
+        }
+
+        private void btnFiveLane_Click(object sender, EventArgs e)
+        {
+            radioBass.Checked = true;
+            radioProBass.Checked = false;
+            radioNoBass.Checked = false;
+            radioGuitar.Checked = true;
+            radioProGuitar.Checked = false;
+            radioNoGuitar.Checked = false;
+            radioKeys.Checked = true;
+            radioProKeys.Checked = false;
+            radioNoKeys.Checked = false;
+            radioProDrums.Checked = true;
+            radioNoDrums.Checked = false;
+            UpdateMIDITracks();
+        }
+
+        private void btnDefault_Click(object sender, EventArgs e)
+        {
+            radioScrolling.Checked = true;
+            radioGame.Checked = true;
+            radioPartVocals.Checked = true;
+            UpdatePanels();
+            UpdateLyrics();
+        }
+        private void UpdatePanels()
+        {
+            grpDisplay.Enabled = !radioNone.Checked;
+            grpOptions.Enabled = !radioNone.Checked && !radioScrolling.Checked;
+        }
+
+        private void UpdateLyrics()
+        {
+            MainForm.doStaticLyrics = radioStatic.Checked && !radioNone.Checked;
+            MainForm.doScrollingLyrics = radioScrolling.Checked && !radioNone.Checked;
+            MainForm.doKaraokeLyrics = radioKaraoke.Checked && !radioNone.Checked;
+            MainForm.doWholeWordsLyrics = radioWhole.Checked;
+            MainForm.doHarmonyLyrics = radioHarmonies.Checked && !radioNone.Checked;
+            MainForm.UpdateDisplay(false);
+        }
+
+        private void radioStatic_MouseUp(object sender, MouseEventArgs e)
+        {
+            UpdatePanels();
+            UpdateLyrics();
+        }
+
+        private void MIDISelector_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            UpdateLyrics();
+        }
     }
 }

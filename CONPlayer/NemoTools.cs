@@ -14,36 +14,17 @@ using System.Text;
 using System.Windows.Forms;
 using NAudio.Midi;
 using Encoder = System.Drawing.Imaging.Encoder;
+using SCEllSharp.PKG;
+using System.Threading;
 
 namespace cPlayer
 {
     public class NemoTools
     {
+        private static readonly object DevILLock = new object();
         public int TextureSize = 512; //default value
         public bool KeepDDS = false;
-
-        public static unsafe partial class TheMethod3
-        {
-            private const string __DllName = "themethod3.dll";
-
-            static TheMethod3()
-            {
-                // Get the full path of the /bin/ directory
-                string binPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bin");
-
-                // Add the /bin/ directory to the DLL search path
-                SetDllDirectory(binPath);
-            }
-
-            [DllImport(__DllName, EntryPoint = "decrypt_mogg", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-            [return: MarshalAs(UnmanagedType.U1)]
-            public static extern bool decrypt_mogg(byte* data, uint len);
-
-
-            [DllImport("kernel32.dll", SetLastError = true)]
-            private static extern bool SetDllDirectory(string lpPathName);
-        }
-
+        
         /// <summary>
         /// Will safely try to move, and if fails, copy/delete a file
         /// </summary>
@@ -293,280 +274,209 @@ namespace cPlayer
             return header;
         }
 
-        public bool XMASH(string xma)
+        public bool ConvertGHWTDEMidi(
+    string pakFile,
+    string midiFile,
+    CancellationToken token = default(CancellationToken))
         {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "xmash.exe"))
-            {
-                MessageBox.Show("xmash.exe is missing from the bin directory and I can't continue without it", "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            var exe = Path.Combine(
+                Application.StartupPath, "bin", "GHWTDE2MIDI.exe");
+
+            if (!File.Exists(exe) || !File.Exists(pakFile))
                 return false;
-            }
-            var newPath = Path.GetDirectoryName(xma) + "\\xmash.exe";
-            if (!File.Exists(newPath))
-            {
-                File.Copy(path + "xmash.exe", newPath, true);
-            }
-
-            var arg = " \"" + Path.GetFileName(xma) + "\"";
-            var app = new ProcessStartInfo
-            {
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                FileName = newPath,
-                Arguments = arg,
-                WorkingDirectory = Path.GetDirectoryName(newPath)
-            };
-            var process = Process.Start(app);
-            do
-            {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
-
-            var xmas = Directory.GetFiles(Path.GetDirectoryName(xma), "*.xma");
-            return xmas.Count() > 1;
-        }
-
-        public bool toWAV(string xma)
-        {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "towav.exe"))
-            {
-                MessageBox.Show("towav.exe is missing from the bin directory and I can't continue without it", "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            var newPath = Path.GetDirectoryName(xma) + "\\towav.exe";
-            if (!File.Exists(newPath))
-            {
-                File.Copy(path + "towav.exe", newPath, true);
-            }
-
-            var arg = " \"" + Path.GetFileName(xma) + "\"";
-            var app = new ProcessStartInfo
-            {
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                FileName = newPath,
-                Arguments = arg,
-                WorkingDirectory = Path.GetDirectoryName(newPath)
-            };
-            var process = Process.Start(app);
-            do
-            {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
-            var wav = xma.Substring(0, xma.Length - 3) + "wav";
-            return File.Exists(wav);
-        }
-
-        public bool ConvertBandFuse(string argument, string input, string output)
-        {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "songfuse.exe"))
-            {
-                MessageBox.Show("songfuse.exe is missing from the bin directory and I can't continue without it", "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            DeleteFile(output);
-            var arg = argument + " \"" + input + "\" \"" + output + "\"";
-            var app = new ProcessStartInfo
-            {
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                FileName = path + "songfuse.exe",
-                Arguments = arg,
-                WorkingDirectory = path
-            };
-            var process = Process.Start(app);
-            do
-            {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
-            return File.Exists(output);
-        }
-
-
-        /// <summary>
-        /// Converts png_xbox files to usable format
-        /// </summary>
-        /// <param name="rb_image">Full path to the png_xbox / png_ps3 / dds file</param>
-        /// <param name="output_path">Full path you'd like to save the converted image</param>
-        /// <param name="format">Allowed formats: BMP | JPG | PNG (default)</param>
-        /// <param name="delete_original">True: delete | False: keep (default)</param>
-        /// <returns></returns>
-        public bool ConvertRBImage(string rb_image, string output_path, string format, bool delete_original)
-        {
-            var ddsfile = Path.GetDirectoryName(output_path) + "\\" + Path.GetFileNameWithoutExtension(output_path) + ".dds";
-            var tgafile = ddsfile.Replace(".dds", ".tga");
-            
-            var nv_tool = Application.StartupPath + "\\bin\\nvdecompress.exe";
-            if (!File.Exists(nv_tool))
-            {
-                MessageBox.Show("nvdecompress.exe is missing and is required\nProcess aborted", "Nemo Tools",MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
 
             try
             {
-                DeleteFile(ddsfile);
-                DeleteFile(tgafile);
+                token.ThrowIfCancellationRequested();
 
-                //read raw file bytes
-                var ddsbytes = File.ReadAllBytes(rb_image);
+                pakFile = Path.GetFullPath(pakFile);
+                midiFile = Path.GetFullPath(midiFile);
 
-                var buffer = new byte[4];
-                var swap = new byte[4];
+                if (File.Exists(midiFile))
+                    File.Delete(midiFile);
 
-                //get filesize / 4 for number of times to loop
-                //32 is the size of the HMX header to skip
-                var loop = (ddsbytes.Length - 32) / 4;
-
-                //skip the HMX header
-                var input = new MemoryStream(ddsbytes, 32, ddsbytes.Length - 32);
-
-                //grab HMX header to compare against known headers
-                var full_header = new byte[16];
-                var file_header = new MemoryStream(ddsbytes, 0, 16);
-                file_header.Read(full_header, 0, 16);
-                file_header.Dispose();
-
-                //some games have a bunch of headers for the same files, so let's skip the varying portion and just
-                //grab the part that tells us the dimensions and image format
-                var short_header = new byte[11];
-                file_header = new MemoryStream(ddsbytes, 5, 11);
-                file_header.Read(short_header, 0, 11);
-                file_header.Dispose();
-
-                //create dds file
-                var output = new FileStream(ddsfile, FileMode.Create);
-                var header = GetDDSHeader(full_header, short_header);
-                output.Write(header, 0, header.Length);
-
-                //here we go
-                for (var x = 0; x <= loop; x++)
+                var psi = new ProcessStartInfo
                 {
-                    input.Read(buffer, 0, 4);
-
-                    //PS3 images are not byte swapped, just DDS images with HMX header on top
-                    if (rb_image.EndsWith("_ps3", StringComparison.Ordinal))
-                    {
-                        swap = buffer;
-                    }
-                    else
-                    {
-                        //XBOX images are byte swapped, so we gotta return it
-                        swap[0] = buffer[1];
-                        swap[1] = buffer[0];
-                        swap[2] = buffer[3];
-                        swap[3] = buffer[2];
-                    }
-                    output.Write(swap, 0, 4);
-                }
-                input.Dispose();
-                output.Dispose();
-
-                //read raw dds bytes
-                ddsbytes = File.ReadAllBytes(ddsfile);
-
-                //grab relevant part of dds header
-                var header_stream = new MemoryStream(ddsbytes, 0, 32);
-                var size = new byte[32];
-                header_stream.Read(size, 0, 32);
-                header_stream.Dispose();
-
-                //default to 256x256
-                var width = 256;
-
-                //get dds dimensions from header
-                switch (size[17]) //width byte
-                {
-                    case 0x00:
-                        switch (size[16])
-                        {
-                            case 0x08:
-                                width = 8;
-                                break;
-                            case 0x10:
-                                width = 16;
-                                break;
-                            case 0x20:
-                                width = 32;
-                                break;
-                            case 0x40:
-                                width = 64;
-                                break;
-                            case 0x80:
-                                width = 128;
-                                break;
-                        }
-                        break;
-                    case 0x02:
-                        width = 512;
-                        break;
-                    case 0x04:
-                        width = 1024;
-                        break;
-                    case 0x08:
-                        width = 2048;
-                        break;
-                }
-                TextureSize = width;
-
-                var arg = "\"" + ddsfile + "\"";
-                var startInfo = new ProcessStartInfo
-                {
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
+                    FileName = exe,
+                    Arguments = $"\"{pakFile}\" \"{midiFile}\"",
+                    WorkingDirectory = Path.GetDirectoryName(midiFile),
                     UseShellExecute = false,
-                    FileName = nv_tool,
-                    Arguments = arg,
-                    WorkingDirectory = Application.StartupPath + "\\bin\\"
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
                 };
-                var process = Process.Start(startInfo);
-                do
+
+                using (var process = Process.Start(psi))
                 {
-                    //
-                } while (!process.HasExited);
-                process.Dispose();
-                
-                if (!ResizeImage(tgafile, TextureSize, format, output_path))
-                {
-                    DeleteFile(tgafile);
-                    return false;
+                    if (process == null)
+                        return false;
+
+                    while (!process.WaitForExit(100))
+                    {
+                        if (token.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                process.Kill();
+                            }
+                            catch (InvalidOperationException)
+                            { }
+
+                            process.WaitForExit();
+
+                            token.ThrowIfCancellationRequested();
+                        }
+                    }
+
+                    token.ThrowIfCancellationRequested();
+
+                    if (process.ExitCode != 0)
+                        return false;
                 }
-                DeleteFile(ddsfile);
-                DeleteFile(tgafile);
-                if (delete_original)
-                {
-                    DeleteFile(rb_image);
-                }
-                Application.DoEvents();
-                return true;
+
+                return File.Exists(midiFile) &&
+                       new FileInfo(midiFile).Length > 14;
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
-                if (!rb_image.EndsWith(".dds", StringComparison.Ordinal))
-                {
-                    DeleteFile(ddsfile);
-                }
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
                 return false;
             }
         }
 
-        /// <summary>
-        /// Converts png_wii files to usable format
-        /// </summary>
-        /// <param name="wii_image">Full path to the png_xbox / png_ps3 / dds file</param>
-        /// <param name="output_path">Full path you'd like to save the converted image</param>
-        /// <param name="format">Allowed formats: BMP | JPG | PNG (default)</param>
-        /// <param name="delete_original">True: delete | False: keep (default)</param>
-        /// <returns></returns>
-        public bool ConvertWiiImage(string wii_image, string output_path, string format, bool delete_original)
+        public bool ConvertRBImage(
+            string rb_image,
+            string output_path,
+            string format,
+            bool delete_original)
+        {
+            string tempPng = null;
+
+            try
+            {
+                if (!File.Exists(rb_image))
+                    return false;
+
+                byte[] source = File.ReadAllBytes(rb_image);
+                byte[] ddsbytes;
+
+                // Check whether this is already a standard DDS file.
+                bool isDDS = source.Length >= 128 &&
+                             source[0] == 0x44 &&
+                             source[1] == 0x44 &&
+                             source[2] == 0x53 &&
+                             source[3] == 0x20;
+
+                if (isDDS)
+                {
+                    ddsbytes = source;
+                }
+                else
+                {
+                    const int hmxHeaderSize = 32;
+
+                    if (source.Length <= hmxHeaderSize)
+                        return false;
+
+                    var full_header = new byte[16];
+                    var short_header = new byte[11];
+
+                    Buffer.BlockCopy(source, 0, full_header, 0, 16);
+
+                    Buffer.BlockCopy(source, 5, short_header, 0, 11);
+
+                    byte[] header = GetDDSHeader(full_header, short_header);
+
+                    if (header == null || header.Length < 128)
+                        return false;
+
+                    int payloadLength = source.Length - hmxHeaderSize;
+
+                    ddsbytes = new byte[header.Length + payloadLength];
+
+                    // Copy the reconstructed DDS header.
+                    Buffer.BlockCopy(header, 0, ddsbytes, 0, header.Length);
+
+                    // Copy the compressed texture data.
+                    Buffer.BlockCopy(source, hmxHeaderSize,
+                        ddsbytes, header.Length, payloadLength);
+
+                    // PS3 textures do not require byte swapping.
+                    if (!rb_image.EndsWith("_ps3", StringComparison.OrdinalIgnoreCase))
+                    {
+                        for (int i = header.Length;
+                             i + 1 < ddsbytes.Length;
+                             i += 2)
+                        {
+                            byte temp = ddsbytes[i];
+
+                            ddsbytes[i] = ddsbytes[i + 1];
+                            ddsbytes[i + 1] = temp;
+                        }
+                    }
+                }
+
+                // DDS stores width as a 32-bit little-endian integer.
+                TextureSize = BitConverter.ToInt32(ddsbytes, 16);
+
+                if (TextureSize <= 0)
+                    return false;
+
+                format = (format ?? "PNG").Trim().ToUpperInvariant();
+
+                // Decode directly to PNG when that is the desired format.
+                if (format == "PNG")
+                {
+                    GameTexture.ConvertDdsToPng(ddsbytes, output_path);
+                }
+                else
+                {
+                    tempPng = Path.Combine(Path.GetTempPath(),
+                        Guid.NewGuid().ToString("N") + ".png");
+
+                    GameTexture.ConvertDdsToPng(ddsbytes, tempPng);
+
+                    if (!ResizeImage(tempPng, TextureSize, format, output_path))
+                    {
+                        return false;
+                    }
+                }
+
+                if (!File.Exists(output_path))
+                    return false;
+
+                if (delete_original &&
+                    !string.Equals(Path.GetFullPath(rb_image),
+                        Path.GetFullPath(output_path),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    DeleteFile(rb_image);
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("ConvertRBImage: " + ex.Message);
+
+                return false;
+            }
+            finally
+            {
+                if (tempPng != null)
+                    DeleteFile(tempPng);
+            }
+        }
+
+        public bool ConvertWiiImage(
+            string wii_image,
+            string output_path,
+            string format,
+            bool delete_original,
+            bool message = true)
         {
             var tplfile = Path.GetDirectoryName(wii_image) + "\\" + Path.GetFileNameWithoutExtension(wii_image) + ".tpl";
             var pngfile = tplfile.Replace(".tpl", ".png");
@@ -581,57 +491,64 @@ namespace cPlayer
                 {
                     DeleteFile(tplfile);
 
-                    var binaryReader = new BinaryReader(File.OpenRead(wii_image));
-                    var binaryWriter = new BinaryWriter(new FileStream(tplfile, FileMode.Create));
+                    using (var binaryReader = new BinaryReader(File.OpenRead(wii_image)))
+                    using (var binaryWriter = new BinaryWriter(new FileStream(tplfile, FileMode.Create)))
+                    {
 
-                    var wii_header = new byte[32];
-                    binaryReader.Read(wii_header, 0, 32);
+                        var wii_header = new byte[32];
+                        binaryReader.Read(wii_header, 0, 32);
 
-                    byte[] tpl_header;
-                    if (wii_header.SequenceEqual(Headers.wii_128x256))
-                    {
-                        tpl_header = Headers.tpl_128x256;
-                        TextureSize = 256;
-                    }
-                    else if (wii_header.SequenceEqual(Headers.wii_128x128_rgba32))
-                    {
-                        tpl_header = Headers.tpl_128x128_rgba32;
-                    }
-                    else if (wii_header.SequenceEqual(Headers.wii_256x256) ||
-                             wii_header.SequenceEqual(Headers.wii_256x256_B) ||
-                             wii_header.SequenceEqual(Headers.wii_256x256_c8))
-                    {
-                        tpl_header = Headers.tpl_256x256;
-                        TextureSize = 256;
-                    }
-                    else if (wii_header.SequenceEqual(Headers.wii_128x128))
-                    {
-                        tpl_header = Headers.tpl_128x128;
-                    }
-                    else if (wii_header.SequenceEqual(Headers.wii_64x64))
-                    {
-                        TextureSize = 64;
-                        tpl_header = Headers.tpl_64x64;
-                    }
-                    else
-                    {
-                        MessageBox.Show("File " + Path.GetFileName(wii_image) +
-                            " has a header I don't recognize, so I can't convert it",
-                            "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        return false;
-                    }
-                    binaryWriter.Write(tpl_header);
+                        byte[] tpl_header;
+                        if (wii_header.SequenceEqual(Headers.wii_128x256))
+                        {
+                            tpl_header = Headers.tpl_128x256;
+                            TextureSize = 256;
+                        }
+                        else if (wii_header.SequenceEqual(Headers.wii_128x128_rgba32))
+                        {
+                            tpl_header = Headers.tpl_128x128_rgba32;
+                        }
+                        else if (wii_header.SequenceEqual(Headers.wii_256x256) ||
+                                 wii_header.SequenceEqual(Headers.wii_256x256_B) ||
+                                 wii_header.SequenceEqual(Headers.wii_256x256_c8))
+                        {
+                            tpl_header = Headers.tpl_256x256;
+                            TextureSize = 256;
+                        }
+                        else if (wii_header.SequenceEqual(Headers.wii_128x128))
+                        {
+                            tpl_header = Headers.tpl_128x128;
+                        }
+                        else if (wii_header.SequenceEqual(Headers.wii_64x64))
+                        {
+                            TextureSize = 64;
+                            tpl_header = Headers.tpl_64x64;
+                        }
+                        else
+                        {
+                            if (message)
+                            {
+                                MessageBox.Show(
+                                    "File " + Path.GetFileName(wii_image) +
+                                    " has a header I don't recognize, so I can't convert it",
+                                    "Nemo Tools",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Exclamation);
+                            }
 
-                    var buffer = new byte[64];
-                    int num;
-                    do
-                    {
-                        num = binaryReader.Read(buffer, 0, 64);
-                        if (num > 0)
-                            binaryWriter.Write(buffer);
-                    } while (num > 0);
-                    binaryWriter.Dispose();
-                    binaryReader.Dispose();
+                            return false;
+                        }
+                        binaryWriter.Write(tpl_header);
+
+                        var buffer = new byte[64];
+                        int num;
+                        do
+                        {
+                            num = binaryReader.Read(buffer, 0, 64);
+                            if (num > 0)
+                                binaryWriter.Write(buffer);
+                        } while (num > 0);
+                    }
                 }
 
                 //this is so image quality is higher than the default
@@ -676,7 +593,6 @@ namespace cPlayer
                 {
                     DeleteFile(wii_image);
                 }
-                Application.DoEvents();
                 return true;
             }
             catch (Exception)
@@ -690,6 +606,16 @@ namespace cPlayer
             }
         }
 
+        public bool ResizeImage(string image_path, int image_size,
+            string format, string output_path)
+        {
+            lock (DevILLock)
+            {
+                return ResizeImageInternal(image_path, image_size,
+                    format, output_path);
+            }
+        }
+
         /// <summary>
         /// Use to resize images up or down or convert across BMP/JPG/PNG/TIF
         /// </summary>
@@ -699,7 +625,7 @@ namespace cPlayer
         /// <param name="output_path">Full file path to output image</param>
         /// <returns></returns>
         [HandleProcessCorruptedStateExceptions]
-        public bool ResizeImage(string image_path, int image_size, string format, string output_path)
+        private bool ResizeImageInternal(string image_path, int image_size, string format, string output_path)
         {
             try
             {
@@ -777,8 +703,16 @@ namespace cPlayer
             return false;
         }
 
-        [HandleProcessCorruptedStateExceptions]
         public void CreateBlurredArt(string raw_input, string output)
+        {
+            lock (DevILLock)
+            {
+                CreateBlurredArtInternal(raw_input, output);
+            }
+        }
+
+        [HandleProcessCorruptedStateExceptions]
+        private void CreateBlurredArtInternal(string raw_input, string output)
         {
             if (!File.Exists(raw_input)) return;
             DeleteFile(output);
@@ -844,8 +778,9 @@ namespace cPlayer
                 const int height = 654;
 
                 //resize image
+                Ilu.iluScale(width/2, height/2, 1);
+                Ilu.iluBlurGaussian(6);
                 Ilu.iluScale(width, height, 1);
-                Ilu.iluBlurGaussian(25);
                 Il.ilOverlayImage(imageId[0], (width - orig_width)/2, (height - orig_width)/2, 0);
                 Il.ilSaveImage(output);
                 Il.ilDeleteImages(2, imageId);
@@ -1209,7 +1144,7 @@ namespace cPlayer
             //thanks raynebc we can fix them first and load the fixed MIDIs
             var midishrink = Application.StartupPath + "\\bin\\midishrink.exe";
             if (!File.Exists(midishrink)) return null;
-            var midi_out = Application.StartupPath + "\\bin\\temp.mid";
+            var midi_out = Path.Combine(Path.GetTempPath(), "cPlayer-midi-" + Guid.NewGuid().ToString("N") + ".mid");
             DeleteFile(midi_out);
             MidiFile MIDI;
             try
@@ -1457,56 +1392,88 @@ namespace cPlayer
             return link;
         }
 
-        public bool ExtractPKG(string pkg, string folder, out string klic)
+        public bool ExtractPS3PKG(
+            string pkgPath,
+            string outputFolder,
+            bool message = true,
+            CancellationToken token = default(CancellationToken))
         {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "pkgripper.exe"))
-            {
-                MessageBox.Show("pkgripper.exe is missing from the bin directory and I can't continue without it", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                klic = "";
-                return false;
-            }
             try
             {
-                var arg = " -o \"" + folder + "\" \"" + pkg + "\"";
-                var app = new ProcessStartInfo
+                var root = Path.GetFullPath(outputFolder);
+
+                Directory.CreateDirectory(root);
+
+                var rootPrefix = root.TrimEnd(
+                    Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+
+                using (var fs = File.OpenRead(pkgPath))
                 {
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = false,
-                    RedirectStandardError = false,
-                    RedirectStandardInput = false,
-                    UseShellExecute = false,
-                    FileName = path + "pkgripper.exe",
-                    Arguments = arg,
-                    WorkingDirectory = path
-                };
-                var process = Process.Start(app);
-                do
-                {
-                    //
-                } while (!process.HasExited);
-                process.Dispose();
+                    var pkg = new PKGReader(fs);
+
+                    foreach (PKGFile file in pkg.Files)
+                    {
+                        token.ThrowIfCancellationRequested();
+
+                        var destination = Path.GetFullPath(
+                            Path.Combine(root, file.Filename));
+
+                        if (!destination.StartsWith(
+                            rootPrefix,
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidDataException(
+                                "Invalid path inside PS3 package.");
+                        }
+
+                        if (file.IsDirectory)
+                        {
+                            Directory.CreateDirectory(destination);
+                        }
+                        else
+                        {
+                            var parent =
+                                Path.GetDirectoryName(destination);
+
+                            if (!string.IsNullOrEmpty(parent))
+                            {
+                                Directory.CreateDirectory(parent);
+                            }
+
+                            file.ExtractToFile(destination);
+                        }
+                    }
+                }
+
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error extracting package:\n\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                klic = "";
+                Debug.WriteLine("PS3 PKG extraction: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        "Failed to extract PS3 PKG:\n" + ex.Message,
+                        "Nautilus",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+
                 return false;
             }
+        }
 
-            var success = false;
-            if (Directory.Exists(folder))
-            {
-                var dta = Directory.GetFiles(folder, "*.dta", SearchOption.AllDirectories);
-                success = dta.Count() > 0;
-            }
-
-            folder += "\\USRDIR\\";
-            var int_folder = Directory.GetDirectories(folder);
-            var folder_value = Path.GetFileName(int_folder[0]);
-            var unhashed_klic = "Ih38rtW1ng3r" + folder_value + "10025250";
-            klic = CreateMD5(unhashed_klic);
-            return success;
+        public string GetKLIC(string file_id)
+        {
+            var unhashed_klic = "Ih38rtW1ng3r" + file_id + "10025250";
+            return CreateMD5(unhashed_klic);
         }
 
         public string CreateMD5(string input)
@@ -1514,143 +1481,199 @@ namespace cPlayer
             // Use input string to calculate MD5 hash
             using (System.Security.Cryptography.MD5 md5 = System.Security.Cryptography.MD5.Create())
             {
-                byte[] inputBytes = System.Text.Encoding.ASCII.GetBytes(input);
+                byte[] inputBytes = Encoding.ASCII.GetBytes(input);
                 byte[] hashBytes = md5.ComputeHash(inputBytes);
 
                 return BitConverter.ToString(hashBytes).Replace("-", "");
             }
-        }
+        }        
 
-        public bool DecryptEdat(string edat, string midi, string klic = "")
+        private bool RunEDATTool(
+            string executable,
+            string arguments,
+            string output,
+            bool message)
         {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "edattool.exe"))
+            var path = Path.Combine(Application.StartupPath, "bin");
+            var tool = Path.Combine(path, executable);
+
+            try
             {
-                MessageBox.Show("edattool.exe is missing from the bin directory and I can't continue without it", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!File.Exists(tool))
+                {
+                    throw new FileNotFoundException(
+                        executable + " is missing from the bin directory.");
+                }
+
+                var app = new ProcessStartInfo
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    FileName = tool,
+                    Arguments = arguments,
+                    WorkingDirectory = path
+                };
+
+                using (var process = Process.Start(app))
+                {
+                    if (process == null)
+                        return false;
+
+                    process.WaitForExit();
+                }
+
+                return File.Exists(output);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("EDAT decryption: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        ex.Message,
+                        "Error decrypting EDAT",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+
                 return false;
             }
-            const string c3_klic = "0B72B62DABA8CAFDA3352FF979C6D5C2";
+        }
+
+        public bool DecryptRetailEdat(
+            string edat,
+            string midi,
+            string rap,
+            bool message = true)
+        {
+            var arguments =
+                " -d \"" + edat + "\" \"" +
+                midi + "\" 0 \"" + rap + "\"";
+
+            return RunEDATTool(
+                "make_npdata.exe",
+                arguments,
+                midi,
+                message);
+        }
+
+        public bool DecryptCustomEdat(
+            string edat,
+            string midi,
+            string klic = "",
+            bool message = true)
+        {
+            const string c3Klic =
+                "0B72B62DABA8CAFDA3352FF979C6D5C2";
+
             if (string.IsNullOrEmpty(klic))
-            {
-                klic = c3_klic;
-            }
-            try
-            {
-                var arg = " decrypt -custom:" + klic + " \"" + edat + "\" \"" + midi + "\"";
-                var app = new ProcessStartInfo
-                {
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    RedirectStandardInput = true,
-                    UseShellExecute = false,
-                    FileName = path + "edattool.exe",
-                    Arguments = arg,
-                    WorkingDirectory = path
-                };
-                var process = Process.Start(app);
-                do
-                {
-                    //
-                } while (!process.HasExited);
-                process.Dispose();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Error decrypting EDAT file:\n\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            return File.Exists(midi);
-        }
-    
-    public bool ExtractPsArc(string inFile, string outFolder, string rsFolder)
-        {
-            var path = Application.StartupPath + "\\bin\\rs2014\\";
-            if (!File.Exists(path + "packer.exe"))
-            {
-                MessageBox.Show("packer.exe is missing from the bin\\rs2014 directory and I can't continue without it", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            try
-            {
-                var arg = " -u -v=RS2014 -f=PC -d=false -i=\"" + inFile + "\" -o=\"" + outFolder + "\"";
-                var app = new ProcessStartInfo
-                {
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = false,
-                    RedirectStandardError = false,
-                    RedirectStandardInput = false,
-                    UseShellExecute = false,
-                    FileName = path + "packer.exe",
-                    Arguments = arg,
-                    WorkingDirectory = path
-                };
-                var process = Process.Start(app);
-                do
-                {
-                    //
-                } while (!process.HasExited);
-                process.Dispose();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Error extracting package:\n\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            //Thread.Sleep(5000);
-            return Directory.Exists(rsFolder);
+                klic = c3Klic;
+
+            var arguments =
+                " decrypt -custom:" + klic +
+                " \"" + edat + "\" \"" + midi + "\"";
+
+            return RunEDATTool(
+                "edattool.exe",
+                arguments,
+                midi,
+                message);
         }
 
-        public bool ExtractSNG(string inFile, string outFolder)
+        public bool ExtractSNG(
+            string inFile,
+            string outFolder,
+            CancellationToken token = default(CancellationToken),
+            bool message = true)
         {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "SngCli.exe"))
-            {
-                MessageBox.Show("SngCli.exe is missing from the bin directory and I can't continue without it", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
+            var exe = Path.Combine(
+                Application.StartupPath, "bin", "SngCli.exe");
+
             try
             {
-                var arg = " decode -i \"" + inFile + "\" -o \"" + outFolder + "\"";
-                var app = new ProcessStartInfo
+                if (!File.Exists(exe))
                 {
+                    throw new FileNotFoundException(
+                        "SngCli.exe is missing.");
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                Directory.CreateDirectory(outFolder);
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = $"decode -i \"{inFile}\" -o \"{outFolder}\"",
+                    WorkingDirectory = Path.GetDirectoryName(exe),
                     CreateNoWindow = true,
-                    RedirectStandardOutput = false,
-                    RedirectStandardError = false,
-                    RedirectStandardInput = false,
-                    UseShellExecute = false,
-                    FileName = path + "SngCli.exe",
-                    Arguments = arg,
-                    WorkingDirectory = path
+                    UseShellExecute = false
                 };
-                var process = Process.Start(app);
-                do
+
+                using (var process = Process.Start(psi))
                 {
-                    //
-                } while (!process.HasExited);
-                process.Dispose();
+                    if (process == null)
+                        return false;
+
+                    while (!process.WaitForExit(100))
+                    {
+                        if (token.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                process.Kill();
+                            }
+                            catch (InvalidOperationException)
+                            { }
+
+                            process.WaitForExit();
+
+                            token.ThrowIfCancellationRequested();
+                        }
+                    }
+
+                    token.ThrowIfCancellationRequested();
+
+                    if (process.ExitCode != 0)
+                        return false;
+                }
+
+                return File.Exists(
+                    Path.Combine(outFolder, "song.ini"));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error extracting package:\n\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Debug.WriteLine("[SNG] Extraction failed: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        ex.Message, "Error",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+
                 return false;
             }
-            return Directory.Exists(outFolder) && File.Exists(outFolder + "\\song.ini");
         }
 
-        #region GHWT:DE Stuff - Most of the code by AddyMills
+        #region GHWT:DE Stuff - Most of the original code by AddyMills with improvements by Nemo
         private static byte[] FSB4 = new byte[] { 0x46, 0x53, 0x42, 0x34 };
 
         public bool fsbIsEncrypted(string fsb)
         {
-            if (!File.Exists(fsb)) return false;
-            using (var ms = new MemoryStream(File.ReadAllBytes(fsb)))
+            if (!File.Exists(fsb))
+                return false;
+
+            using (var stream = File.OpenRead(fsb))
+            using (var br = new BinaryReader(stream))
             {
-                using (var br = new BinaryReader(ms))
-                {
-                    var fsb4 = br.ReadBytes(4);
-                    return !fsb4.SequenceEqual(FSB4);
-                }
+                return !br.ReadBytes(4).SequenceEqual(FSB4);
             }
         }
 
@@ -1744,16 +1767,7 @@ namespace cPlayer
                 uint crc = QBKeyUInt(new string(ch, 1));
                 xor ^= crc;
 
-                int c = i & 0x03;
-                xor >>= c;
-
-                uint z = 0; // Set to 0
-                for (int x = 0; x < 32 - c; x++)
-                {
-                    z += (uint)(1 << x);
-                }
-
-                xor &= z;
+                xor >>= (i & 0x03);
 
                 byte checkByte = (byte)(xor & 0xFF); // Equivalent to Python's hex(xor)[-2:],16
 
@@ -1812,21 +1826,7 @@ namespace cPlayer
             result = result.PadLeft(8, '0');
             result = "0x" + result;
             return result;
-        }
-
-        /// <summary>
-        /// Decrypts the given audio using the provided key.
-        /// </summary>
-        /// <param name="audio">The audio to decrypt.</param>
-        /// <param name="key">The key to use for decryption.</param>
-        /// <returns>The decrypted audio.</returns>
-        public static byte[] DecryptFsb4(byte[] audio, byte[] key)
-        {
-            var decrypted = FlipBits(audio);
-            decrypted = XorProcess(decrypted, key);
-
-            return decrypted;
-        }
+        }               
 
         /// <summary>
         /// Decrypts the given audio file.
@@ -1852,6 +1852,48 @@ namespace cPlayer
         {
             var audio = File.ReadAllBytes(filePath);
             return DecryptFile(audio, filePath);
+        }
+
+        private static readonly byte[] BitReverseTable = CreateBitReverseTable();
+
+        private static byte[] CreateBitReverseTable()
+        {
+            var table = new byte[256];
+
+            for (int i = 0; i < 256; i++)
+            {
+                int value = i;
+                int reversed = 0;
+
+                for (int bit = 0; bit < 8; bit++)
+                {
+                    reversed = (reversed << 1) | (value & 1);
+                    value >>= 1;
+                }
+
+                table[i] = (byte)reversed;
+            }
+
+            return table;
+        }
+
+        public static byte[] DecryptFsb4(byte[] audio, byte[] key)
+        {
+            if (key == null || key.Length == 0)
+                throw new ArgumentException("Invalid FSB key");
+
+            int keyIndex = 0;
+            int keyLength = key.Length;
+
+            for (int i = 0; i < audio.Length; i++)
+            {
+                audio[i] = (byte)(BitReverseTable[audio[i]] ^ key[keyIndex]);
+
+                if (++keyIndex == keyLength)
+                    keyIndex = 0;
+            }
+
+            return audio;
         }
 
         public static Dictionary<byte, byte> binaryReverse = new Dictionary<byte, byte>

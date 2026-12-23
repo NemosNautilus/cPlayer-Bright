@@ -58,19 +58,20 @@ namespace cPlayer
             this.takeScreenshot = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem7 = new System.Windows.Forms.ToolStripSeparator();
             this.consoleToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.fullSupportToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.xbox360 = new System.Windows.Forms.ToolStripMenuItem();
             this.pS3 = new System.Windows.Forms.ToolStripMenuItem();
             this.wii = new System.Windows.Forms.ToolStripMenuItem();
+            this.rb4PS4 = new System.Windows.Forms.ToolStripMenuItem();
             this.fortNite = new System.Windows.Forms.ToolStripMenuItem();
             this.yarg = new System.Windows.Forms.ToolStripMenuItem();
-            this.toolStripMenuItem5 = new System.Windows.Forms.ToolStripSeparator();
-            this.limitedSupportToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.rb4PS4 = new System.Windows.Forms.ToolStripMenuItem();
-            this.rockSmith = new System.Windows.Forms.ToolStripMenuItem();
             this.guitarHero = new System.Windows.Forms.ToolStripMenuItem();
             this.powerGig = new System.Windows.Forms.ToolStripMenuItem();
             this.bandFuse = new System.Windows.Forms.ToolStripMenuItem();
+            this.rockSmith = new System.Windows.Forms.ToolStripMenuItem();
+            this.rockRevolution = new System.Windows.Forms.ToolStripMenuItem();
+            this.guitarPraise = new System.Windows.Forms.ToolStripMenuItem();
+            this.ultraStarDeluxe = new System.Windows.Forms.ToolStripMenuItem();
+            this.karaokeMP3G = new System.Windows.Forms.ToolStripMenuItem();
             this.optionsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.autoloadLastPlaylist = new System.Windows.Forms.ToolStripMenuItem();
             this.autoPlay = new System.Windows.Forms.ToolStripMenuItem();
@@ -81,12 +82,18 @@ namespace cPlayer
             this.toolStripMenuItem3 = new System.Windows.Forms.ToolStripSeparator();
             this.showPracticeSections = new System.Windows.Forms.ToolStripMenuItem();
             this.showMIDIVisuals = new System.Windows.Forms.ToolStripMenuItem();
-            this.showLyrics = new System.Windows.Forms.ToolStripMenuItem();
-            this.awesomenessDetection = new System.Windows.Forms.ToolStripMenuItem();
+            this.highwayAngleToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.longer035fToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.long040fToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.default045ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.short050fToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.shorter055fToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem9 = new System.Windows.Forms.ToolStripSeparator();
             this.uploadScreenshots = new System.Windows.Forms.ToolStripMenuItem();
             this.openSideWindow = new System.Windows.Forms.ToolStripMenuItem();
             this.enableSecondScreen = new System.Windows.Forms.ToolStripMenuItem();
+            this.toolStripMenuItem2 = new System.Windows.Forms.ToolStripSeparator();
+            this.awesomenessDetection = new System.Windows.Forms.ToolStripMenuItem();
             this.changeViewToolStrip = new System.Windows.Forms.ToolStripMenuItem();
             this.audioMixerTool = new System.Windows.Forms.ToolStripMenuItem();
             this.equipmentToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -110,6 +117,7 @@ namespace cPlayer
             this.howToUseToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.checkForUpdates = new System.Windows.Forms.ToolStripMenuItem();
             this.viewChangeLog = new System.Windows.Forms.ToolStripMenuItem();
+            this.creditsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.aboutToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem10 = new System.Windows.Forms.ToolStripSeparator();
             this.enableDebugFPS = new System.Windows.Forms.ToolStripMenuItem();
@@ -177,7 +185,6 @@ namespace cPlayer
             this.picSearch = new System.Windows.Forms.PictureBox();
             this.PlaybackTimer = new System.Windows.Forms.Timer(this.components);
             this.songPreparer = new System.ComponentModel.BackgroundWorker();
-            this.songExtractor = new System.ComponentModel.BackgroundWorker();
             this.NotifyContextMenu = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.playToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.pauseToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -468,30 +475,24 @@ namespace cPlayer
             // 
             this.consoleToolStripMenuItem.BackColor = System.Drawing.Color.White;
             this.consoleToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
-            this.fullSupportToolStripMenuItem,
             this.xbox360,
             this.pS3,
             this.wii,
+            this.rb4PS4,
             this.fortNite,
             this.yarg,
-            this.toolStripMenuItem5,
-            this.limitedSupportToolStripMenuItem,
-            this.rb4PS4,
-            this.rockSmith,
             this.guitarHero,
             this.powerGig,
-            this.bandFuse});
+            this.bandFuse,
+            this.rockSmith,
+            this.rockRevolution,
+            this.guitarPraise,
+            this.ultraStarDeluxe,
+            this.karaokeMP3G});
             this.consoleToolStripMenuItem.ForeColor = System.Drawing.Color.Black;
             this.consoleToolStripMenuItem.Name = "consoleToolStripMenuItem";
             this.consoleToolStripMenuItem.Size = new System.Drawing.Size(275, 22);
             this.consoleToolStripMenuItem.Text = "Game | Console: Rock Band | Xbox 360";
-            // 
-            // fullSupportToolStripMenuItem
-            // 
-            this.fullSupportToolStripMenuItem.Enabled = false;
-            this.fullSupportToolStripMenuItem.Name = "fullSupportToolStripMenuItem";
-            this.fullSupportToolStripMenuItem.Size = new System.Drawing.Size(571, 22);
-            this.fullSupportToolStripMenuItem.Text = "(Full Support)";
             // 
             // xbox360
             // 
@@ -500,7 +501,7 @@ namespace cPlayer
             this.xbox360.CheckState = System.Windows.Forms.CheckState.Checked;
             this.xbox360.ForeColor = System.Drawing.Color.Black;
             this.xbox360.Name = "xbox360";
-            this.xbox360.Size = new System.Drawing.Size(571, 22);
+            this.xbox360.Size = new System.Drawing.Size(508, 22);
             this.xbox360.Text = "Rock Band 1/2/3 | Xbox 360 (CON | LIVE)";
             this.xbox360.Click += new System.EventHandler(this.UpdateConsole);
             // 
@@ -509,7 +510,7 @@ namespace cPlayer
             this.pS3.BackColor = System.Drawing.Color.White;
             this.pS3.ForeColor = System.Drawing.Color.Black;
             this.pS3.Name = "pS3";
-            this.pS3.Size = new System.Drawing.Size(571, 22);
+            this.pS3.Size = new System.Drawing.Size(508, 22);
             this.pS3.Text = "Rock Band 1/2/3 | PlayStation 3 (.pkg | songs.dta)";
             this.pS3.Click += new System.EventHandler(this.UpdateConsole);
             // 
@@ -518,16 +519,23 @@ namespace cPlayer
             this.wii.BackColor = System.Drawing.Color.White;
             this.wii.ForeColor = System.Drawing.Color.Black;
             this.wii.Name = "wii";
-            this.wii.Size = new System.Drawing.Size(571, 22);
+            this.wii.Size = new System.Drawing.Size(508, 22);
             this.wii.Text = "Rock Band 1/2/3 | Wii (songs.dta)";
             this.wii.Click += new System.EventHandler(this.UpdateConsole);
+            // 
+            // rb4PS4
+            // 
+            this.rb4PS4.Name = "rb4PS4";
+            this.rb4PS4.Size = new System.Drawing.Size(508, 22);
+            this.rb4PS4.Text = "Rock Band 4 | PlayStation 4 (*_ps4 | .pkg)";
+            this.rb4PS4.Click += new System.EventHandler(this.UpdateConsole);
             // 
             // fortNite
             // 
             this.fortNite.BackColor = System.Drawing.Color.White;
             this.fortNite.ForeColor = System.Drawing.Color.Black;
             this.fortNite.Name = "fortNite";
-            this.fortNite.Size = new System.Drawing.Size(571, 22);
+            this.fortNite.Size = new System.Drawing.Size(508, 22);
             this.fortNite.Text = "Fortnite Festival | PC (.fnf | .m4a)";
             this.fortNite.Click += new System.EventHandler(this.UpdateConsole);
             // 
@@ -536,46 +544,18 @@ namespace cPlayer
             this.yarg.BackColor = System.Drawing.Color.White;
             this.yarg.ForeColor = System.Drawing.Color.Black;
             this.yarg.Name = "yarg";
-            this.yarg.Size = new System.Drawing.Size(571, 22);
-            this.yarg.Text = "YARG / Clone Hero / Sound System / Fret Smasher | PC (songs.dta | .yargsong | son" +
-    "g.ini | .sng )";
+            this.yarg.Size = new System.Drawing.Size(508, 22);
+            this.yarg.Text = "YARG / Clone Hero / Sound System / Fret Smasher | PC (.yargsong | .sng | song.ini" +
+    ")";
             this.yarg.Click += new System.EventHandler(this.UpdateConsole);
-            // 
-            // toolStripMenuItem5
-            // 
-            this.toolStripMenuItem5.Name = "toolStripMenuItem5";
-            this.toolStripMenuItem5.Size = new System.Drawing.Size(568, 6);
-            // 
-            // limitedSupportToolStripMenuItem
-            // 
-            this.limitedSupportToolStripMenuItem.Enabled = false;
-            this.limitedSupportToolStripMenuItem.Name = "limitedSupportToolStripMenuItem";
-            this.limitedSupportToolStripMenuItem.Size = new System.Drawing.Size(571, 22);
-            this.limitedSupportToolStripMenuItem.Text = "(Limited Support)";
-            // 
-            // rb4PS4
-            // 
-            this.rb4PS4.Name = "rb4PS4";
-            this.rb4PS4.Size = new System.Drawing.Size(571, 22);
-            this.rb4PS4.Text = "Rock Band 4 | PlayStation 4 (*_ps4)";
-            this.rb4PS4.Click += new System.EventHandler(this.UpdateConsole);
-            // 
-            // rockSmith
-            // 
-            this.rockSmith.BackColor = System.Drawing.Color.White;
-            this.rockSmith.ForeColor = System.Drawing.Color.Black;
-            this.rockSmith.Name = "rockSmith";
-            this.rockSmith.Size = new System.Drawing.Size(571, 22);
-            this.rockSmith.Text = "Rocksmith 2014 | PC (.psarc)";
-            this.rockSmith.Click += new System.EventHandler(this.UpdateConsole);
             // 
             // guitarHero
             // 
             this.guitarHero.BackColor = System.Drawing.Color.White;
             this.guitarHero.ForeColor = System.Drawing.Color.Black;
             this.guitarHero.Name = "guitarHero";
-            this.guitarHero.Size = new System.Drawing.Size(571, 22);
-            this.guitarHero.Text = "Guitar Hero: World Tour: Definitive Edition | PC (.fsb.xen)";
+            this.guitarHero.Size = new System.Drawing.Size(508, 22);
+            this.guitarHero.Text = "Guitar Hero World Tour: Definitive Edition | PC (.fsb.xen)";
             this.guitarHero.Click += new System.EventHandler(this.UpdateConsole);
             // 
             // powerGig
@@ -583,8 +563,8 @@ namespace cPlayer
             this.powerGig.BackColor = System.Drawing.Color.White;
             this.powerGig.ForeColor = System.Drawing.Color.Black;
             this.powerGig.Name = "powerGig";
-            this.powerGig.Size = new System.Drawing.Size(571, 22);
-            this.powerGig.Text = "Power Gig | PC (.xml)";
+            this.powerGig.Size = new System.Drawing.Size(508, 22);
+            this.powerGig.Text = "Power Gig: Rise of the SixString | PC (.xml)";
             this.powerGig.Click += new System.EventHandler(this.UpdateConsole);
             // 
             // bandFuse
@@ -592,9 +572,46 @@ namespace cPlayer
             this.bandFuse.BackColor = System.Drawing.Color.White;
             this.bandFuse.ForeColor = System.Drawing.Color.Black;
             this.bandFuse.Name = "bandFuse";
-            this.bandFuse.Size = new System.Drawing.Size(571, 22);
-            this.bandFuse.Text = "BandFuse | Xbox 360 (LIVE)";
+            this.bandFuse.Size = new System.Drawing.Size(508, 22);
+            this.bandFuse.Text = "BandFuse: Rock Legends | Xbox 360 (LIVE)";
             this.bandFuse.Click += new System.EventHandler(this.UpdateConsole);
+            // 
+            // rockSmith
+            // 
+            this.rockSmith.BackColor = System.Drawing.Color.White;
+            this.rockSmith.ForeColor = System.Drawing.Color.Black;
+            this.rockSmith.Name = "rockSmith";
+            this.rockSmith.Size = new System.Drawing.Size(508, 22);
+            this.rockSmith.Text = "Rocksmith / Rocksmith 2014 | PC (.dat | .psarc)";
+            this.rockSmith.Click += new System.EventHandler(this.UpdateConsole);
+            // 
+            // rockRevolution
+            // 
+            this.rockRevolution.Name = "rockRevolution";
+            this.rockRevolution.Size = new System.Drawing.Size(508, 22);
+            this.rockRevolution.Text = "Rock Revolution | Xbox 360 (.lua)";
+            this.rockRevolution.Click += new System.EventHandler(this.UpdateConsole);
+            // 
+            // guitarPraise
+            // 
+            this.guitarPraise.Name = "guitarPraise";
+            this.guitarPraise.Size = new System.Drawing.Size(508, 22);
+            this.guitarPraise.Text = "Guitar Praise | PC (.dpo)";
+            this.guitarPraise.Click += new System.EventHandler(this.UpdateConsole);
+            // 
+            // ultraStarDeluxe
+            // 
+            this.ultraStarDeluxe.Name = "ultraStarDeluxe";
+            this.ultraStarDeluxe.Size = new System.Drawing.Size(508, 22);
+            this.ultraStarDeluxe.Text = "UltraStar Deluxe | PC (.txt)";
+            this.ultraStarDeluxe.Click += new System.EventHandler(this.UpdateConsole);
+            // 
+            // karaokeMP3G
+            // 
+            this.karaokeMP3G.Name = "karaokeMP3G";
+            this.karaokeMP3G.Size = new System.Drawing.Size(508, 22);
+            this.karaokeMP3G.Text = "Karaoke (MP3+G) | PC (.zip | .cdg | .mp3)";
+            this.karaokeMP3G.Click += new System.EventHandler(this.UpdateConsole);
             // 
             // optionsToolStripMenuItem
             // 
@@ -608,12 +625,13 @@ namespace cPlayer
             this.toolStripMenuItem3,
             this.showPracticeSections,
             this.showMIDIVisuals,
-            this.showLyrics,
-            this.awesomenessDetection,
+            this.highwayAngleToolStripMenuItem,
             this.toolStripMenuItem9,
             this.uploadScreenshots,
             this.openSideWindow,
-            this.enableSecondScreen});
+            this.enableSecondScreen,
+            this.toolStripMenuItem2,
+            this.awesomenessDetection});
             this.optionsToolStripMenuItem.ForeColor = System.Drawing.Color.Black;
             this.optionsToolStripMenuItem.Name = "optionsToolStripMenuItem";
             this.optionsToolStripMenuItem.Size = new System.Drawing.Size(61, 20);
@@ -661,7 +679,6 @@ namespace cPlayer
             this.skipIntroOutroSilence.Name = "skipIntroOutroSilence";
             this.skipIntroOutroSilence.Size = new System.Drawing.Size(242, 22);
             this.skipIntroOutroSilence.Text = "Skip intro/outro silence";
-            this.skipIntroOutroSilence.Visible = false;
             // 
             // playBGVideos
             // 
@@ -701,26 +718,57 @@ namespace cPlayer
             this.showMIDIVisuals.Name = "showMIDIVisuals";
             this.showMIDIVisuals.ShortcutKeys = ((System.Windows.Forms.Keys)((System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.M)));
             this.showMIDIVisuals.Size = new System.Drawing.Size(242, 22);
-            this.showMIDIVisuals.Text = "MIDI settings";
+            this.showMIDIVisuals.Text = "MIDI Chart settings";
             this.showMIDIVisuals.Click += new System.EventHandler(this.showMIDIVisuals_Click);
             // 
-            // showLyrics
+            // highwayAngleToolStripMenuItem
             // 
-            this.showLyrics.BackColor = System.Drawing.Color.White;
-            this.showLyrics.ForeColor = System.Drawing.Color.Black;
-            this.showLyrics.Name = "showLyrics";
-            this.showLyrics.ShortcutKeys = ((System.Windows.Forms.Keys)((System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.L)));
-            this.showLyrics.Size = new System.Drawing.Size(242, 22);
-            this.showLyrics.Text = "Lyrics settings";
-            this.showLyrics.Click += new System.EventHandler(this.showLyrics_Click);
+            this.highwayAngleToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
+            this.longer035fToolStripMenuItem,
+            this.long040fToolStripMenuItem,
+            this.default045ToolStripMenuItem,
+            this.short050fToolStripMenuItem,
+            this.shorter055fToolStripMenuItem});
+            this.highwayAngleToolStripMenuItem.Name = "highwayAngleToolStripMenuItem";
+            this.highwayAngleToolStripMenuItem.Size = new System.Drawing.Size(242, 22);
+            this.highwayAngleToolStripMenuItem.Text = "Highway Angle";
             // 
-            // awesomenessDetection
+            // longer035fToolStripMenuItem
             // 
-            this.awesomenessDetection.CheckOnClick = true;
-            this.awesomenessDetection.Name = "awesomenessDetection";
-            this.awesomenessDetection.Size = new System.Drawing.Size(242, 22);
-            this.awesomenessDetection.Text = "Awesomeness Detection";
-            this.awesomenessDetection.Click += new System.EventHandler(this.awesomenessDetection_Click);
+            this.longer035fToolStripMenuItem.Name = "longer035fToolStripMenuItem";
+            this.longer035fToolStripMenuItem.Size = new System.Drawing.Size(144, 22);
+            this.longer035fToolStripMenuItem.Text = "Longer (0.35)";
+            this.longer035fToolStripMenuItem.Click += new System.EventHandler(this.longer035fToolStripMenuItem_Click);
+            // 
+            // long040fToolStripMenuItem
+            // 
+            this.long040fToolStripMenuItem.Name = "long040fToolStripMenuItem";
+            this.long040fToolStripMenuItem.Size = new System.Drawing.Size(144, 22);
+            this.long040fToolStripMenuItem.Text = "Long (0.40)";
+            this.long040fToolStripMenuItem.Click += new System.EventHandler(this.long040fToolStripMenuItem_Click);
+            // 
+            // default045ToolStripMenuItem
+            // 
+            this.default045ToolStripMenuItem.Checked = true;
+            this.default045ToolStripMenuItem.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.default045ToolStripMenuItem.Name = "default045ToolStripMenuItem";
+            this.default045ToolStripMenuItem.Size = new System.Drawing.Size(144, 22);
+            this.default045ToolStripMenuItem.Text = "Default (0.45)";
+            this.default045ToolStripMenuItem.Click += new System.EventHandler(this.default045ToolStripMenuItem_Click);
+            // 
+            // short050fToolStripMenuItem
+            // 
+            this.short050fToolStripMenuItem.Name = "short050fToolStripMenuItem";
+            this.short050fToolStripMenuItem.Size = new System.Drawing.Size(144, 22);
+            this.short050fToolStripMenuItem.Text = "Short (0.50)";
+            this.short050fToolStripMenuItem.Click += new System.EventHandler(this.short050fToolStripMenuItem_Click);
+            // 
+            // shorter055fToolStripMenuItem
+            // 
+            this.shorter055fToolStripMenuItem.Name = "shorter055fToolStripMenuItem";
+            this.shorter055fToolStripMenuItem.Size = new System.Drawing.Size(144, 22);
+            this.shorter055fToolStripMenuItem.Text = "Shorter (0.55)";
+            this.shorter055fToolStripMenuItem.Click += new System.EventHandler(this.shorter055fToolStripMenuItem_Click);
             // 
             // toolStripMenuItem9
             // 
@@ -758,6 +806,19 @@ namespace cPlayer
             this.enableSecondScreen.Size = new System.Drawing.Size(242, 22);
             this.enableSecondScreen.Text = "Enable second screen";
             this.enableSecondScreen.Click += new System.EventHandler(this.enableSecondScreen_Click);
+            // 
+            // toolStripMenuItem2
+            // 
+            this.toolStripMenuItem2.Name = "toolStripMenuItem2";
+            this.toolStripMenuItem2.Size = new System.Drawing.Size(239, 6);
+            // 
+            // awesomenessDetection
+            // 
+            this.awesomenessDetection.CheckOnClick = true;
+            this.awesomenessDetection.Name = "awesomenessDetection";
+            this.awesomenessDetection.Size = new System.Drawing.Size(242, 22);
+            this.awesomenessDetection.Text = "Awesomeness Detection";
+            this.awesomenessDetection.Click += new System.EventHandler(this.awesomenessDetection_Click);
             // 
             // changeViewToolStrip
             // 
@@ -939,6 +1000,7 @@ namespace cPlayer
             this.howToUseToolStripMenuItem,
             this.checkForUpdates,
             this.viewChangeLog,
+            this.creditsToolStripMenuItem,
             this.aboutToolStripMenuItem,
             this.toolStripMenuItem10,
             this.enableDebugFPS});
@@ -952,7 +1014,7 @@ namespace cPlayer
             this.howToUseToolStripMenuItem.BackColor = System.Drawing.Color.White;
             this.howToUseToolStripMenuItem.ForeColor = System.Drawing.Color.Black;
             this.howToUseToolStripMenuItem.Name = "howToUseToolStripMenuItem";
-            this.howToUseToolStripMenuItem.Size = new System.Drawing.Size(171, 22);
+            this.howToUseToolStripMenuItem.Size = new System.Drawing.Size(180, 22);
             this.howToUseToolStripMenuItem.Text = "How to Use";
             this.howToUseToolStripMenuItem.Click += new System.EventHandler(this.howToUseToolStripMenuItem_Click);
             // 
@@ -961,7 +1023,7 @@ namespace cPlayer
             this.checkForUpdates.BackColor = System.Drawing.Color.White;
             this.checkForUpdates.ForeColor = System.Drawing.Color.Black;
             this.checkForUpdates.Name = "checkForUpdates";
-            this.checkForUpdates.Size = new System.Drawing.Size(171, 22);
+            this.checkForUpdates.Size = new System.Drawing.Size(180, 22);
             this.checkForUpdates.Text = "Check for Updates";
             this.checkForUpdates.Click += new System.EventHandler(this.checkForUpdates_Click);
             // 
@@ -970,29 +1032,39 @@ namespace cPlayer
             this.viewChangeLog.BackColor = System.Drawing.Color.White;
             this.viewChangeLog.ForeColor = System.Drawing.Color.Black;
             this.viewChangeLog.Name = "viewChangeLog";
-            this.viewChangeLog.Size = new System.Drawing.Size(171, 22);
+            this.viewChangeLog.Size = new System.Drawing.Size(180, 22);
             this.viewChangeLog.Text = "Change Log";
             this.viewChangeLog.Click += new System.EventHandler(this.viewChangeLog_Click);
+            // 
+            // creditsToolStripMenuItem
+            // 
+            this.creditsToolStripMenuItem.BackColor = System.Drawing.Color.White;
+            this.creditsToolStripMenuItem.Name = "creditsToolStripMenuItem";
+            this.creditsToolStripMenuItem.Size = new System.Drawing.Size(180, 22);
+            this.creditsToolStripMenuItem.Text = "Credits";
+            this.creditsToolStripMenuItem.Click += new System.EventHandler(this.creditsToolStripMenuItem_Click);
             // 
             // aboutToolStripMenuItem
             // 
             this.aboutToolStripMenuItem.BackColor = System.Drawing.Color.White;
             this.aboutToolStripMenuItem.ForeColor = System.Drawing.Color.Black;
             this.aboutToolStripMenuItem.Name = "aboutToolStripMenuItem";
-            this.aboutToolStripMenuItem.Size = new System.Drawing.Size(171, 22);
+            this.aboutToolStripMenuItem.Size = new System.Drawing.Size(180, 22);
             this.aboutToolStripMenuItem.Text = "About";
             this.aboutToolStripMenuItem.Click += new System.EventHandler(this.aboutToolStripMenuItem_Click);
             // 
             // toolStripMenuItem10
             // 
+            this.toolStripMenuItem10.BackColor = System.Drawing.Color.White;
             this.toolStripMenuItem10.Name = "toolStripMenuItem10";
-            this.toolStripMenuItem10.Size = new System.Drawing.Size(168, 6);
+            this.toolStripMenuItem10.Size = new System.Drawing.Size(177, 6);
             // 
             // enableDebugFPS
             // 
+            this.enableDebugFPS.BackColor = System.Drawing.Color.White;
             this.enableDebugFPS.CheckOnClick = true;
             this.enableDebugFPS.Name = "enableDebugFPS";
-            this.enableDebugFPS.Size = new System.Drawing.Size(171, 22);
+            this.enableDebugFPS.Size = new System.Drawing.Size(180, 22);
             this.enableDebugFPS.Text = "Debug: FPS";
             this.enableDebugFPS.Click += new System.EventHandler(this.enableDebugFPS_Click);
             // 
@@ -1721,13 +1793,6 @@ namespace cPlayer
             this.songPreparer.DoWork += new System.ComponentModel.DoWorkEventHandler(this.songPreparer_DoWork);
             this.songPreparer.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.songPreparer_RunWorkerCompleted);
             // 
-            // songExtractor
-            // 
-            this.songExtractor.WorkerReportsProgress = true;
-            this.songExtractor.WorkerSupportsCancellation = true;
-            this.songExtractor.DoWork += new System.ComponentModel.DoWorkEventHandler(this.songExtractor_DoWork);
-            this.songExtractor.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.songExtractor_RunWorkerCompleted);
-            // 
             // NotifyContextMenu
             // 
             this.NotifyContextMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
@@ -2054,7 +2119,6 @@ namespace cPlayer
         private System.Windows.Forms.ToolStripMenuItem goToGenre;
         private System.Windows.Forms.ToolStripSeparator separator;
         private System.Windows.Forms.ToolStripMenuItem returnToPlaylist;
-        private System.ComponentModel.BackgroundWorker songExtractor;
         private System.Windows.Forms.ContextMenuStrip NotifyContextMenu;
         private System.Windows.Forms.ToolStripMenuItem quitToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem restoreToolStripMenuItem;
@@ -2067,7 +2131,6 @@ namespace cPlayer
         private System.Windows.Forms.ToolStripMenuItem playToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem pauseToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem nextToolStripMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem showLyrics;
         private System.ComponentModel.BackgroundWorker folderScanner;
         private System.Windows.Forms.ToolStripMenuItem openFileLocation;
         private System.Windows.Forms.ToolStripMenuItem saveAsToolStripMenuItem;
@@ -2116,7 +2179,6 @@ namespace cPlayer
         private ToolStripMenuItem rockSmith;
         private ToolStripMenuItem fortNite;
         private ToolStripMenuItem guitarHero;
-        private ToolStripSeparator toolStripMenuItem5;
         private ToolStripMenuItem bandFuse;
         private ToolStripMenuItem powerGig;
         private Timer gifTmr;
@@ -2151,8 +2213,6 @@ namespace cPlayer
         private PictureBox picSearch;
         private PictureBox picFilters;
         private PictureBox picSecondScreen;
-        private ToolStripMenuItem fullSupportToolStripMenuItem;
-        private ToolStripMenuItem limitedSupportToolStripMenuItem;
         private ToolStripMenuItem bluetoothAVOffset;
         private ToolStripMenuItem nautilusToolStripMenuItem;
         private ToolStripMenuItem setNautilusPath;
@@ -2173,6 +2233,18 @@ namespace cPlayer
         private ToolStripMenuItem enableFatsCoLights;
         private ToolStripMenuItem useFatsCoLEDs;
         private ToolStripMenuItem useFatsCoStrobe;
+        private ToolStripMenuItem guitarPraise;
+        private ToolStripMenuItem ultraStarDeluxe;
+        private ToolStripMenuItem rockRevolution;
+        private ToolStripMenuItem highwayAngleToolStripMenuItem;
+        private ToolStripMenuItem default045ToolStripMenuItem;
+        private ToolStripMenuItem longer035fToolStripMenuItem;
+        private ToolStripMenuItem long040fToolStripMenuItem;
+        private ToolStripMenuItem short050fToolStripMenuItem;
+        private ToolStripMenuItem shorter055fToolStripMenuItem;
+        private ToolStripSeparator toolStripMenuItem2;
+        private ToolStripMenuItem karaokeMP3G;
+        private ToolStripMenuItem creditsToolStripMenuItem;
     }
 }
 

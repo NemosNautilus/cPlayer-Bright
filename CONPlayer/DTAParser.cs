@@ -1,4 +1,5 @@
-﻿using System;
+﻿using cPlayer.x360;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -6,7 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
-using cPlayer.x360;
+using System.Xml.Linq;
 
 namespace cPlayer
 {
@@ -132,7 +133,7 @@ namespace cPlayer
                 Songs = new List<SongData>();
                 var song = new SongData();
                 song.Initialize();
-                song.ChartAuthor = "Power Gig";
+                song.ChartAuthor = "Seven45 Studios"; //company that developed PowerGig
                 var sr = new StreamReader(xmlFile);
                 while (sr.Peek() >= 0)
                 {
@@ -178,17 +179,7 @@ namespace cPlayer
                         else if (line.Contains("<vocals_intensity>") && line.Contains("</vocals_intensity>"))
                         {
                             song.VocalsDiff = Convert.ToInt16(line.Replace("/", "").Replace("<vocals_intensity>", "").Trim());
-                        }
-                        else if (line.Contains("<preview"))
-                        {
-                            try
-                            {
-                                line = line.Replace("<preview start_position=\"", "").TrimStart();
-                                var preview = Convert.ToDouble(line.Substring(0, line.IndexOf("\"")));
-                                song.PreviewStart = (int)(preview * 1000);
-                            }
-                            catch { }
-                        }
+                        }                        
                         else if (line.Contains("<combined_audio"))
                         {
                             try
@@ -204,6 +195,59 @@ namespace cPlayer
                     catch  { }
                 }
                 sr.Dispose();
+                var doc = XDocument.Load(xmlFile);
+                var preview = doc.Descendants("preview").FirstOrDefault();
+
+                if (double.TryParse(
+                    (string)preview?.Attribute("start_position"),
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out double previewSeconds))
+                {
+                    song.PreviewStart = (int)(previewSeconds * 1000);
+                }
+                var audio = doc.Root?.Element("audio");
+
+                if (audio != null)
+                {
+                    song.ChannelsTotal = (int?)audio
+                        .Element("combined_audio")?
+                        .Attribute("num_channels") ?? 0;
+
+                    GetPowerGigChannels(audio, "guitar",
+                        out int guitarChannels, out int guitarStart);
+
+                    song.ChannelsGuitar = guitarChannels;
+                    song.ChannelsGuitarStart = guitarStart;
+
+                    GetPowerGigChannels(audio, "drums",
+                        out int drumChannels, out int drumStart);
+
+                    song.ChannelsDrums = drumChannels;
+                    song.ChannelsDrumsStart = drumStart;
+
+                    GetPowerGigChannels(audio, "vocals",
+                        out int vocalChannels, out int vocalStart);
+
+                    song.ChannelsVocals = vocalChannels;
+                    song.ChannelsVocalsStart = vocalStart;
+
+                    GetPowerGigChannels(audio, "backing_track",
+                        out int backingChannels, out int backingStart);
+
+                    song.ChannelsTotal = song.ChannelsGuitar + song.ChannelsDrums + song.ChannelsVocals + backingChannels;
+                }
+
+                var length = doc.Descendants("length").FirstOrDefault();
+
+                if (length != null)
+                {
+                    int minutes = (int?)length.Element("minutes") ?? 0;
+                    int seconds = (int?)length.Element("seconds") ?? 0;
+
+                    song.Length = (minutes * 60 + seconds) * 1000;
+                }
+
                 Songs.Add(song);
             }
             catch
@@ -213,87 +257,28 @@ namespace cPlayer
             return Songs.Count == 1;
         }
 
-        public bool ReadHSANFile(string hsanFile)
-        {
-            try
+        private void GetPowerGigChannels(
+        XElement audio, string instrument,
+        out int channels, out int start)
             {
-                Tools = new NemoTools();
-                Songs = new List<SongData>();
-                var song = new SongData();
-                song.Initialize();
-                song.ChartAuthor = "Rocksmith 2014";
-                var whichInstrument = new Instrument();
-                var sr = new StreamReader(hsanFile);
-                while (sr.Peek() >= 0)
+                channels = 0;
+                start = 0;
+
+                var speakers = audio?.Element(instrument)?
+                    .Element("mode")?
+                    .Element("mode_speakers");
+
+                if (speakers == null)
+                    return;
+
+                channels = (int?)speakers.Attribute("num_channels") ?? 0;
+
+                if (channels > 0)
                 {
-                    try
-                    {
-                        var line = sr.ReadLine();
-                        if (line.Contains("\"AlbumName\""))
-                        {
-                            song.Album = CleanHSANLine(line, "AlbumName");
-                        }
-                        else if (line.Contains("\"ArtistName\""))
-                        {
-                            song.Artist = CleanHSANLine(line, "ArtistName");
-                        }
-                        else if (line.Contains("\"SongLength\""))
-                        {
-                            song.Length = Convert.ToInt32(Convert.ToDouble(CleanHSANLine(line, "SongLength")) * 1000.00);
-                        }
-                        else if (line.Contains("\"SongName\""))
-                        {
-                            song.Name = CleanHSANLine(line, "SongName");
-                        }
-                        else if (line.Contains("\"SongYear\""))
-                        {
-                            song.YearReleased = Convert.ToInt32(CleanHSANLine(line, "SongYear"));
-                        }
-                        else if (line.Contains("\"SongKey\""))
-                        {
-                            song.InternalName = CleanHSANLine(line, "SongKey");
-                        }
-                        else if (line.Contains("\"ArrangementName\": \"Rhythm\","))
-                        {
-                            whichInstrument = Instrument.Rhythm;
-                        }
-                        else if (line.Contains("\"ArrangementName\": \"Lead\","))
-                        {
-                            whichInstrument = Instrument.Lead;
-                        }
-                        else if (line.Contains("\"ArrangementName\": \"Bass\","))
-                        {
-                            whichInstrument = Instrument.Bass;
-                        }
-                        else if (line.Contains("\"MediumMastery\""))
-                        {
-                            var diff = Convert.ToDouble(CleanHSANLine(line, "MediumMastery"));
-                            switch (whichInstrument)
-                            {
-                                case Instrument.Lead:
-                                    song.GuitarDiff = Convert.ToInt16(Math.Floor(7 * diff));
-                                    break;
-                                case Instrument.Rhythm:
-                                    song.RhythmDiff = Convert.ToInt16(Math.Floor(7 * diff));
-                                    break;
-                                case Instrument.Bass:
-                                    song.BassDiff = Convert.ToInt16(Math.Floor(7 * diff));
-                                    break;
-                            }
-                        }
-                    }
-                    catch
-                    { }
+                    start = Math.Max(0,
+                        ((int?)speakers.Attribute("base_channel") ?? 1) - 1);
                 }
-                sr.Dispose();
-                Songs.Add(song);
-            }
-            catch
-            {
-                return false;
-            }
-            return Songs.Count == 1;
-        }
+        }        
 
         public bool ReadGHWTDEFile(string iniFile)
         {
@@ -456,135 +441,198 @@ namespace cPlayer
 
         public bool ReadINIFile(string iniFile)
         {
+            Songs = new List<SongData>();
+
+            if (!File.Exists(iniFile))
+                return false;
+
             try
             {
                 Tools = new NemoTools();
-                Songs = new List<SongData>();
+
                 var song = new SongData();
                 song.Initialize();
-                var isFretSmasher = false;
-                var sr = new StreamReader(iniFile);
-                while (sr.Peek() >= 0)
-                {
-                    try
-                    {
-                        var line = sr.ReadLine();
-                        if (line.TrimStart().StartsWith(";")) continue;
-                        if (line.Contains("diff") && line.Contains("-1"))
-                        {
-                            isFretSmasher |= true;
-                        }
-                        if (line.Contains("artist=") || line.Contains("artist ="))
-                        {
-                            song.Artist = Tools.GetConfigString(line);
-                        }
-                        else if ((line.Contains("name=") || line.Contains("name =")) && !line.Contains("shortname"))
-                        {
-                            song.Name = Tools.GetConfigString(line);
-                        }
-                        else if (line.Contains("album=") || line.Contains("album ="))
-                        {
-                            song.Album = Tools.GetConfigString(line);
-                        }
-                        else if (line.Contains("year=") || line.Contains("year ="))
-                        {
-                            song.YearReleased = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("genre=") || line.Contains("genre ="))
-                        {
-                            song.Genre = Tools.GetConfigString(line);
-                            song.RawGenre = string.IsNullOrEmpty(song.Genre) ? "" : song.Genre;
-                        }
-                        else if (line.Contains("song_length=") || line.Contains("song_length ="))
-                        {
-                            song.Length = Convert.ToInt32(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("preview_start_time=") || line.Contains("preview_start_time ="))
-                        {
-                            song.PreviewStart = Convert.ToInt32(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("charter=") || line.Contains("charter ="))
-                        {
-                            song.ChartAuthor = Tools.GetConfigString(line);
-                        }
-                        else if (line.Contains("diff_keys_real") && !line.Contains("diff_keys_real_ps"))
-                        {
-                            song.ProKeysDiff = Convert.ToInt16(Tools.GetConfigString(line)) + 1;
-                            song.DisableProKeys = song.ProKeysDiff <= 0;
-                        }
-                        else if (line.Contains("track=") || line.Contains("track ="))
-                        {
-                            song.TrackNumber = Convert.ToInt16(Tools.GetConfigString(line));
-                            if (song.TrackNumber > 100)
-                            {
-                                song.TrackNumber = 1; //for stupid values like 16,000
-                            }
-                        }                                                                   
-                        else if (line.Contains("delay =") || line.Contains("delay="))
-                        {
-                            song.AudioDelay = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("audio_offset =") || line.Contains("audio_offset=")) //Sound System
-                        {
-                            song.AudioOffset = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("video_start_time =") || line.Contains("video_start_time="))
-                        {
-                            if (line.Contains(".")) //Sound System
-                            {
-                                song.VideoStartTime = Convert.ToInt16(Convert.ToDecimal(Tools.GetConfigString(line)) * 1000);
-                            }
-                            else
-                            {
-                                song.VideoStartTime = Convert.ToInt16(Tools.GetConfigString(line));
-                            }
-                        }
-                        else if (line.Contains("diff_guitar=") || line.Contains("diff_guitar ="))
-                        {
-                            song.GuitarDiff = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("diff_bass=") || line.Contains("diff_bass ="))
-                        {
-                            song.BassDiff = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("diff_drums=") || line.Contains("diff_drums ="))
-                        {
-                            song.DrumsDiff = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("diff_keys=") || line.Contains("diff_keys ="))
-                        {
-                            song.KeysDiff = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("diff_vocals=") || line.Contains("diff_vocals ="))
-                        {
-                            song.VocalsDiff = Convert.ToInt16(Tools.GetConfigString(line));
-                        }
-                        else if (line.Contains("diff_vocals_harm"))
-                        {
-                            //song.VocalParts = Convert.ToInt16(Tools.GetConfigString(line)); THIS IS WRONG
-                        }
-                    }
-                    catch (Exception)
-                    { }
-                }
-                sr.Dispose();
 
-                if (isFretSmasher)//it uses a different difficulty tier than other games so we need to add 1
+                var metadata = new Dictionary<string, string>(
+                    StringComparer.OrdinalIgnoreCase);
+
+                // Parse exact key/value pairs.
+                foreach (var rawLine in File.ReadLines(iniFile))
                 {
-                    song.GuitarDiff += 1;
-                    song.BassDiff += 1;
-                    song.DrumsDiff += 1;
-                    song.VocalsDiff += 1;
-                    song.KeysDiff += 1;
+                    var line = rawLine.Trim();
+
+                    if (string.IsNullOrWhiteSpace(line) ||
+                        line.StartsWith(";") ||
+                        line.StartsWith("#") ||
+                        line.StartsWith("["))
+                    {
+                        continue;
+                    }
+
+                    int separator = line.IndexOf('=');
+
+                    if (separator <= 0)
+                        continue;
+
+                    var key = line.Substring(0, separator).Trim();
+                    var value = line.Substring(separator + 1).Trim();
+
+                    metadata[key] = value;
+                }
+
+                // Local helper for removing surrounding quotes.
+                string Unquote(string value)
+                {
+                    if (value.Length >= 2 &&
+                        value[0] == '"' &&
+                        value[value.Length - 1] == '"')
+                    {
+                        return value.Substring(1, value.Length - 2);
+                    }
+
+                    return value;
+                }
+
+                // Local helper for reading text.
+                string ReadText(string key)
+                {
+                    return metadata.TryGetValue(key, out string value)
+                        ? Unquote(value).Trim()
+                        : "";
+                }
+
+                // Remove inline comments from numeric values only.
+                string ReadNumberText(string key)
+                {
+                    if (!metadata.TryGetValue(key, out string value))
+                        return "";
+
+                    value = Regex.Replace(value, @"\s+[;#].*$", "");
+
+                    return Unquote(value.Trim()).Trim();
+                }
+
+                // Safely read and validate integers.
+                int ReadInt(
+                    string key,
+                    int fallback = 0,
+                    int minimum = int.MinValue,
+                    int maximum = int.MaxValue)
+                {
+                    if (int.TryParse(
+                            ReadNumberText(key),
+                            NumberStyles.Integer,
+                            CultureInfo.InvariantCulture,
+                            out int value) &&
+                        value >= minimum &&
+                        value <= maximum)
+                    {
+                        return value;
+                    }
+
+                    return fallback;
+                }
+
+                // Preserve the existing Fret Smasher difficulty heuristic.
+                bool isFretSmasher = metadata.Keys.Any(key =>
+                    key.StartsWith("diff_", StringComparison.OrdinalIgnoreCase) &&
+                    ReadInt(key) == -1);
+
+                int ReadDifficulty(string key, bool zeroBased)
+                {
+                    int difficulty = ReadInt(key, -2, -1, 7);
+
+                    // Missing, invalid or unavailable instrument.
+                    if (difficulty < 0)
+                        return 0;
+
+                    return Math.Min(7, difficulty + (zeroBased ? 1 : 0));
+                }
+
+                // General metadata.
+                song.Artist = ReadText("artist");
+                song.Name = ReadText("name");
+                song.Album = ReadText("album");
+                song.ShortName = ReadText("shortname");
+                song.Genre = ReadText("genre");
+                song.RawGenre = song.Genre;
+                song.ChartAuthor = ReadText("charter");
+
+                song.YearReleased = ReadInt("year", 0, 0, 9999);
+
+                // Support both track and album_track.
+                if (metadata.ContainsKey("track"))
+                {
+                    song.TrackNumber = ReadInt("track", 1, 1, 100);
+                }
+                else if (metadata.ContainsKey("album_track"))
+                {
+                    song.TrackNumber = ReadInt("album_track", 1, 1, 100);
+                }
+
+                // Audio duration and preview information.
+                song.Length = ReadInt("song_length", 0, 0);
+                song.PreviewStart = ReadInt("preview_start_time", 0, 0);
+                song.PreviewEnd = ReadInt("preview_end_time", 0, 0);
+
+                // Signed timing offsets in milliseconds.
+                song.AudioDelay = ReadInt("delay");
+                song.AudioOffset = ReadInt("audio_offset");
+
+                // Preserve existing video timing conventions:
+                // integers = milliseconds, decimals = seconds.
+                var videoStart = ReadNumberText("video_start_time");
+
+                if (videoStart.Contains("."))
+                {
+                    if (decimal.TryParse(
+                            videoStart,
+                            NumberStyles.AllowLeadingSign |
+                            NumberStyles.AllowDecimalPoint,
+                            CultureInfo.InvariantCulture,
+                            out decimal seconds) &&
+                        seconds >= int.MinValue / 1000m &&
+                        seconds <= int.MaxValue / 1000m)
+                    {
+                        song.VideoStartTime =
+                            (int)Math.Round(seconds * 1000m);
+                    }
+                }
+                else
+                {
+                    song.VideoStartTime = ReadInt("video_start_time");
+                }
+
+                // Instrument difficulties.
+                song.GuitarDiff = ReadDifficulty("diff_guitar", isFretSmasher);
+                song.BassDiff = ReadDifficulty("diff_bass", isFretSmasher);
+                song.DrumsDiff = ReadDifficulty("diff_drums", isFretSmasher);
+                song.KeysDiff = ReadDifficulty("diff_keys", isFretSmasher);
+                song.VocalsDiff = ReadDifficulty("diff_vocals", isFretSmasher);
+
+                // Preserve existing Pro Keys difficulty convention.
+                song.ProKeysDiff = ReadDifficulty("diff_keys_real", true);
+                song.DisableProKeys = song.ProKeysDiff <= 0;
+
+                // Do not confuse harmony difficulty with vocal part count.
+
+                if (string.IsNullOrWhiteSpace(song.Name) &&
+                    string.IsNullOrWhiteSpace(song.Artist))
+                {
+                    return false;
                 }
 
                 Songs.Add(song);
+
+                return true;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                System.Diagnostics.Debug.WriteLine(
+                    "[INI] Parsing failed: " + ex);
+
                 return false;
             }
-            return Songs.Count == 1;
         }
 
         /// <summary>
@@ -706,8 +754,8 @@ namespace cPlayer
                                 song.Master = line.Contains("1") || line.ToLowerInvariant().Contains("true");
                             }
                             else if (line.Contains("(tracks"))
-                            {                                
-                                while (line != null && line.Trim() != ")" && !line.Trim().Contains(")))"))
+                            {
+                                while (z < entry.Count && line != null && line.Trim() != ")")
                                 {
                                     if (line.ToLowerInvariant().Contains("bass") && !didBass)
                                     {
@@ -719,7 +767,6 @@ namespace cPlayer
                                         song.ChannelsBass = getChannels(line, "bass");
                                         song.ChannelsBassStart = getChannelsStart(line, "bass");
                                         didBass = true;
-                                        if (line.Contains(")))")) break;
                                     }
                                     else if (line.ToLowerInvariant().Contains("guitar") && !didGuitar)
                                     {
@@ -731,7 +778,6 @@ namespace cPlayer
                                         song.ChannelsGuitar = getChannels(line, "guitar");
                                         song.ChannelsGuitarStart = getChannelsStart(line, "guitar");
                                         didGuitar = true;
-                                        if (line.Contains(")))")) break;
                                     }
                                     else if (line.ToLowerInvariant().Contains("keys") && !didKeys)
                                     {
@@ -743,7 +789,6 @@ namespace cPlayer
                                         song.ChannelsKeys = getChannels(line, "keys");
                                         song.ChannelsKeysStart = getChannelsStart(line, "keys");
                                         didKeys = true;
-                                        if (line.Contains(")))")) break;
                                     }
                                     else if (line.ToLowerInvariant().Contains("vocals") && !didVocals)
                                     {
@@ -755,7 +800,6 @@ namespace cPlayer
                                         song.ChannelsVocals = getChannels(line, "vocals");
                                         song.ChannelsVocalsStart = getChannelsStart(line, "vocals");
                                         didVocals = true;
-                                        if (line.Contains(")))")) break;
                                     }
                                     else if (line.ToLowerInvariant().Contains("drum") && !didDrums)
                                     {
@@ -767,7 +811,6 @@ namespace cPlayer
                                         song.ChannelsDrums = getChannels(line, "drum");
                                         song.ChannelsDrumsStart = getChannelsStart(line, "drum");
                                         didDrums = true;
-                                        if (line.Contains(")))")) break;
                                     }
                                     else if (line.Contains("crowd_channels") && !didCrowd)
                                     {
@@ -775,6 +818,14 @@ namespace cPlayer
                                         song.ChannelsCrowdStart = getChannelsStart(line, "crowd_channels");
                                         didCrowd = true;
                                     }
+
+                                    // Check for the end AFTER processing the instrument.
+                                    if (line.Contains(")))"))
+                                        break;
+
+                                    if (z + 1 >= entry.Count)
+                                        break;
+
                                     z++;
                                     line = entry[z];
                                 }
@@ -854,19 +905,19 @@ namespace cPlayer
                                     didPans = true;
                                 }
                             }
-                            else if (line.Contains("song_id") && !line.Trim().StartsWith(";")) //ignore commented out original IDs
+                            else if (line.Contains("song_id") && !line.Trim().StartsWith(";"))
                             {
-                                try
-                                {
-                                    song.SongIdString = GetSongID(line);
-                                    song.HasSongIDError = string.IsNullOrWhiteSpace(song.SongIdString);
-                                    song.SongId = Convert.ToInt32(GetSongID(line));
-                                }
-                                catch (Exception)
-                                {
-                                    //fails because it's not numeric, make it into a custom
-                                    song.SongId = 99999999;
-                                }
+                                song.SongIdString = GetSongID(line);
+
+                                song.HasSongIDError =
+                                    string.IsNullOrWhiteSpace(song.SongIdString);
+
+                                int songId;
+
+                                song.SongId = int.TryParse(
+                                    song.SongIdString, out songId)
+                                    ? songId
+                                    : 99999999;
                             }
                             else if (line.Contains("vocal_parts"))
                             {
@@ -876,19 +927,61 @@ namespace cPlayer
                             {
                                 z++;
                                 line = entry[z];
-                                song.AttenuationValues = line.Replace("(", "").Replace(")", "").Replace("'", "").Replace("vols", "").Replace("\t", " ").Trim();
-                                song.OriginalAttenuationValues = song.AttenuationValues;
+
+                                line = line.Replace("(", "").Replace(")", "").Replace("'", "").Replace("vols", "").Replace("\t", " ").Trim();
+                                line = RemoveDTAComments(line);
+
+                                song.AttenuationValues = line;
+                                song.OriginalAttenuationValues = line;
+
                                 didVols = true;
                             }
                             else if (line.Contains("(vols") && !didVols)
                             {
-                                if (!line.Contains(")"))
+                                var vols = new List<string>();
+                                int parenDepth = 0;
+                                bool started = false;
+
+                                while (z < entry.Count)
                                 {
-                                    z++;
                                     line = entry[z];
+
+                                    foreach (char c in line)
+                                    {
+                                        if (c == '(')
+                                        {
+                                            parenDepth++;
+                                            started = true;
+                                        }
+                                        else if (c == ')')
+                                        {
+                                            parenDepth--;
+                                        }
+                                    }
+
+                                    string cleaned = line
+                                        .Replace("(vols", "")
+                                        .Replace("vols", "")
+                                        .Replace("(", "")
+                                        .Replace(")", "")
+                                        .Replace("'", "")
+                                        .Replace("\t", " ")
+                                        .Trim();
+
+                                    if (!string.IsNullOrWhiteSpace(cleaned))
+                                    {
+                                        vols.Add(cleaned);
+                                    }
+
+                                    if (started && parenDepth <= 0)
+                                        break;
+
+                                    z++;
                                 }
-                                song.AttenuationValues = line.Replace("(", "").Replace(")", "").Replace("'", "").Replace("vols", "").Replace("\t", " ").Trim();
-                                song.OriginalAttenuationValues = song.AttenuationValues;
+
+                                var attenuation = RemoveDTAComments(string.Join(" ", vols));
+                                song.AttenuationValues = attenuation;
+                                song.OriginalAttenuationValues = attenuation;
                                 didVols = true;
                             }
                             else if (line.Contains("'pans'") && !didPans)
@@ -900,22 +993,94 @@ namespace cPlayer
                             }
                             else if (line.Contains("(pans") && !didPans)
                             {
-                                if (!line.Contains(")"))
+                                var pans = new List<string>();
+                                int parenDepth = 0;
+                                bool started = false;
+
+                                while (z < entry.Count)
                                 {
-                                    z++;
                                     line = entry[z];
+
+                                    foreach (char c in line)
+                                    {
+                                        if (c == '(')
+                                        {
+                                            parenDepth++;
+                                            started = true;
+                                        }
+                                        else if (c == ')')
+                                        {
+                                            parenDepth--;
+                                        }
+                                    }
+
+                                    string cleaned = line
+                                        .Replace("(pans", "")
+                                        .Replace("pans", "")
+                                        .Replace("(", "")
+                                        .Replace(")", "")
+                                        .Replace("'", "")
+                                        .Replace("\t", " ")
+                                        .Trim();
+
+                                    if (!string.IsNullOrWhiteSpace(cleaned))
+                                    {
+                                        pans.Add(cleaned);
+                                    }
+
+                                    if (started && parenDepth <= 0)
+                                        break;
+
+                                    z++;
                                 }
-                                song.PanningValues = line.Replace("(", "").Replace(")", "").Replace("'", "").Replace("pans", "").Replace("\t", " ").Trim();
+
+                                song.PanningValues = string.Join(" ", pans);
                                 didPans = true;
                             }
                             else if (line.Contains("(cores") && !didCores)
                             {
-                                if (!line.Contains(")"))
+                                var cores = new List<string>();
+                                int parenDepth = 0;
+                                bool started = false;
+
+                                while (z < entry.Count)
                                 {
+                                    line = RemoveDTAComments(entry[z]);
+
+                                    foreach (char c in line)
+                                    {
+                                        if (c == '(')
+                                        {
+                                            parenDepth++;
+                                            started = true;
+                                        }
+                                        else if (c == ')')
+                                        {
+                                            parenDepth--;
+                                        }
+                                    }
+
+                                    string cleaned = line
+                                        .Replace("(cores", "")
+                                        .Replace("cores", "")
+                                        .Replace("(", "")
+                                        .Replace(")", "")
+                                        .Replace("'", "")
+                                        .Replace("\t", " ")
+                                        .Trim();
+
+                                    if (!string.IsNullOrWhiteSpace(cleaned))
+                                    {
+                                        cores.Add(cleaned);
+                                    }
+
+                                    if (started && parenDepth <= 0)
+                                        break;
+
                                     z++;
-                                    line = entry[z];
                                 }
-                                song.ChannelsTotal = GetAudioChannels(line);
+
+                                song.ChannelsTotal = GetAudioChannels(string.Join(" ", cores));
                                 didCores = true;
                             }
                             else if (line.Contains("'cores'") && !didCores)
@@ -1053,13 +1218,17 @@ namespace cPlayer
                             {
                                 song.Gender = line.ToLowerInvariant().Contains("female") ? "Female" : "Male";
                             }
-                            else if (line.Contains("(year_released") || line.Contains("('year_released"))
+                            else if (line.Contains("(year_released") || line.Contains("('year_released") || line.Contains("date_released"))
                             {
                                 song.YearReleased = GetYear(line);
                             }
-                            else if (line.Contains("(year_recorded") || line.Contains("('year_recorded"))
+                            else if (line.Contains("(year_recorded") || line.Contains("('year_recorded") || line.Contains("date_recorded"))
                             {
                                 song.YearRecorded = GetYear(line);
+                            }
+                            else if (line.Contains("(author") || line.Contains("'author"))
+                            {
+                                song.ChartAuthor = line.Replace("(author", "").Replace("'author", "").Replace("\"", "").Replace("'", "").Replace("(", "").Replace(")", "").Trim();
                             }
                             else if (line.Contains("(album_name"))
                             {
@@ -1246,6 +1415,12 @@ namespace cPlayer
                         song.SongIdString = song.SongId.ToString(CultureInfo.InvariantCulture);
                     }
 
+                    if (string.IsNullOrEmpty(song.Artist) && song.Source.Equals("beatles"))
+                    {
+                        song.Artist = "The Beatles";
+                        song.ChartAuthor = "Harmonix";
+                    }
+                                        
                     if (!isDLC || isRB1) continue;
                     switch (song.Source)
                     {
@@ -1269,21 +1444,16 @@ namespace cPlayer
 
         public int GetVolumeLevel(string line)
         {
-            var volume = line.Replace("mute_volume_vocals", "");
-            volume = volume.Replace("(", "");
-            volume = volume.Replace(")", "");
-            volume = volume.Replace("'", "");
-            volume = volume.Replace("\"", "");
-            volume = volume.Trim();
+            var volume = line.Replace("mute_volume_vocals", "")
+                .Replace("(", "")
+                .Replace(")", "")
+                .Replace("'", "")
+                .Replace("\"", "")
+                .Trim();
 
-            try
-            {
-                return Convert.ToInt16(volume);
-            }
-            catch (Exception)
-            {
-                return -96;
-            }
+            return short.TryParse(volume, out var result)
+                ? result
+                : -96;
         }
 
         /// <summary>
@@ -2146,7 +2316,7 @@ namespace cPlayer
             {
                 return Convert.ToInt16(version);
             }
-            catch (Exception)
+            catch (System.FormatException)
             {
                 return 0;
             }
@@ -2198,7 +2368,7 @@ namespace cPlayer
         public int getChannels(string line, string remove)
         {
             if (line.Contains("()")) return 0; //old GHtoRB3 songs have empty entries
-            var channels = CleanChannelsLine(line, remove);
+            var channels = CleanChannelsLine(line, remove).Trim();
 
             if (string.IsNullOrEmpty(channels)) return 0;
 
@@ -2289,33 +2459,37 @@ namespace cPlayer
             }
         }
 
-        /// <summary>
-        /// Returns long value for either Preview Start or Preview End
-        /// </summary>
-        /// <param name="raw_line">Raw line from the songs.dta file</param>
-        /// <param name="request_type">0: Preview Start | 1: Preview End</param>
-        /// <returns></returns>
         public long GetPreviewTimes(string raw_line, int request_type)
         {
-            var preview = RemoveDTAComments(raw_line);
-            preview = preview.Replace("preview", "").Replace("(", "").Replace(")", "").Replace("'", "").Replace("\"", "").Trim();
-            var previews = Regex.Split(preview, " ");
-            try
-            {
-                switch (request_type)
-                {
-                    case 0:
-                        return Convert.ToInt32(previews[0]);
-                    case 1:
-                        return Convert.ToInt32(previews[1]);
-                    default:
-                        return Convert.ToInt32(previews[0]);
-                }
-            }
-            catch (Exception)
-            {
+            if (string.IsNullOrWhiteSpace(raw_line))
                 return 0;
-            }
+
+            var preview = RemoveDTAComments(raw_line)
+                .Replace("preview", "")
+                .Replace("(", "")
+                .Replace(")", "")
+                .Replace("'", "")
+                .Replace("\"", "")
+                .Trim();
+
+            if (string.IsNullOrWhiteSpace(preview))
+                return 0;
+
+            var previews = Regex.Split(preview, @"\s+");
+
+            int index = request_type == 1 ? 1 : 0;
+
+            if (index >= previews.Length)
+                return 0;
+
+            return int.TryParse(
+                previews[index],
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out int value)
+                && value >= 0
+                ? value
+                : 0;
         }
 
         /// <summary>
@@ -2692,6 +2866,8 @@ namespace cPlayer
 
         public string YargPath { get; set; }
 
+        public bool isSoundSystem { get; set; }
+
         public void Initialize()
         {
             DTALines = new List<string>();
@@ -2780,6 +2956,7 @@ namespace cPlayer
             ChannelsVocalsStart = 0;
             ChannelsCrowdStart = 0;
             YargPath = "";
+            isSoundSystem = false;
         }
 
         public string GetRating()

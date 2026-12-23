@@ -95,6 +95,9 @@
     <Reference Include="DevExpress.Sparkline.v23.2.Core, Version=23.2.5.0, Culture=neutral, PublicKeyToken=b88d1754d700e49a" />
     <Reference Include="DevExpress.Utils.v23.2, Version=23.2.5.0, Culture=neutral, PublicKeyToken=b88d1754d700e49a" />
     <Reference Include="DevExpress.XtraEditors.v23.2, Version=23.2.5.0, Culture=neutral, PublicKeyToken=b88d1754d700e49a, processorArchitecture=MSIL" />
+    <Reference Include="LibOrbisPkg">
+      <HintPath>E:\Downloads\PkgTool-0.2.231\LibOrbisPkg.dll</HintPath>
+    </Reference>
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="MidiCS">
       <HintPath>bin\Debug\bin\MidiCS.dll</HintPath>
@@ -103,15 +106,11 @@
       <SpecificVersion>False</SpecificVersion>
       <HintPath>bin\Debug\NAudio.Midi.dll</HintPath>
     </Reference>
-    <Reference Include="NautilusFREE, Version=3.1.0.0, Culture=neutral, processorArchitecture=MSIL">
+    <Reference Include="nautilusFREE, Version=3.5.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>bin\Debug\bin\NautilusFREE.dll</HintPath>
+      <HintPath>bin\nautilusFREE.dll</HintPath>
     </Reference>
     <Reference Include="PresentationCore" />
-    <Reference Include="SharpMp4Parser, Version=0.0.3.0, Culture=neutral, processorArchitecture=MSIL">
-      <SpecificVersion>False</SpecificVersion>
-      <HintPath>bin\Debug\bin\SharpMp4Parser.dll</HintPath>
-    </Reference>
     <Reference Include="System" />
     <Reference Include="System.ComponentModel.DataAnnotations" />
     <Reference Include="System.Core" />
@@ -130,12 +129,18 @@
     <Compile Include="Art.Designer.cs">
       <DependentUpon>Art.cs</DependentUpon>
     </Compile>
+    <Compile Include="ArtworkRequest.cs" />
     <Compile Include="AudioMixer.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="AudioMixer.Designer.cs">
       <DependentUpon>AudioMixer.cs</DependentUpon>
     </Compile>
+    <Compile Include="BandFuseAudio.cs" />
+    <Compile Include="BandFuseConverter.cs" />
+    <Compile Include="CDGRenderer.cs" />
+    <Compile Include="FNFOpusRemuxer.cs" />
+    <Compile Include="GameTexture.cs" />
     <Compile Include="BTAVSync.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -151,7 +156,6 @@
     <Compile Include="ChartToRockBandMidi.cs" />
     <Compile Include="DevIL.cs" />
     <Compile Include="FatsCoLightController.cs" />
-    <Compile Include="FNFParser.cs" />
     <Compile Include="frmGenres.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -176,28 +180,18 @@
     <Compile Include="frmSettings.Designer.cs">
       <DependentUpon>frmSettings.cs</DependentUpon>
     </Compile>
-    <Compile Include="frmSplash.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmSplash.Designer.cs">
-      <DependentUpon>frmSplash.cs</DependentUpon>
-    </Compile>
     <Compile Include="gifOverlay.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="gifOverlay.Designer.cs">
       <DependentUpon>gifOverlay.cs</DependentUpon>
     </Compile>
+    <Compile Include="GuitarPraiseConverter.cs" />
     <Compile Include="ImageHeaders.cs" />
+    <Compile Include="KaraokeFiles.cs" />
     <Compile Include="libForgeDTA.cs" />
     <Compile Include="libForgeMidi.cs" />
     <Compile Include="libForgeTexture.cs" />
-    <Compile Include="LyricSelector.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="LyricSelector.Designer.cs">
-      <DependentUpon>LyricSelector.cs</DependentUpon>
-    </Compile>
     <Compile Include="MicControl.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -220,12 +214,23 @@
     <Compile Include="PopOutScreen.Designer.cs">
       <DependentUpon>PopOutScreen.cs</DependentUpon>
     </Compile>
+    <Compile Include="PowerGigConverter.cs" />
+    <Compile Include="PreparedSong.cs" />
+    <Compile Include="ProChordNames.cs" />
+    <Compile Include="ProInstrumentChart.cs" />
     <Compile Include="Rebuilder.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Rebuilder.Designer.cs">
       <DependentUpon>Rebuilder.cs</DependentUpon>
     </Compile>
+    <Compile Include="RockRevolutionAudio.cs" />
+    <Compile Include="RockRevolutionConverter.cs" />
+    <Compile Include="RockRevolutionSong.cs" />
+    <Compile Include="RocksmithConverter2012.cs" />
+    <Compile Include="RocksmithConverter2014.cs" />
+    <Compile Include="RocksmithProConverter.cs" />
+    <Compile Include="RocksmithPsarc.cs" />
     <Compile Include="SectionSelector.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -238,6 +243,7 @@
     <Compile Include="SongDetailsForm.Designer.cs">
       <DependentUpon>SongDetailsForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="SongQueue.cs" />
     <Compile Include="StageKit\GamePad.cs" />
     <Compile Include="StageKit\LedColor.cs" />
     <Compile Include="StageKit\LedDisplay.cs" />
@@ -248,6 +254,7 @@
     <Compile Include="ToastNotification.Designer.cs">
       <DependentUpon>ToastNotification.cs</DependentUpon>
     </Compile>
+    <Compile Include="UltraStarConverter.cs" />
     <Compile Include="Updater.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -301,14 +308,8 @@
     <EmbeddedResource Include="frmSettings.resx">
       <DependentUpon>frmSettings.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="frmSplash.resx">
-      <DependentUpon>frmSplash.cs</DependentUpon>
-    </EmbeddedResource>
     <EmbeddedResource Include="gifOverlay.resx">
       <DependentUpon>gifOverlay.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="LyricSelector.resx">
-      <DependentUpon>LyricSelector.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="MicControl.resx">
       <DependentUpon>MicControl.cs</DependentUpon>
@@ -563,6 +564,9 @@
     <None Include="Resources\cowbella.png" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography">
+      <Version>2.7.0</Version>
+    </PackageReference>
     <PackageReference Include="HidSharp">
       <Version>2.6.4</Version>
     </PackageReference>
@@ -581,9 +585,21 @@
     <PackageReference Include="NAudio.WinMM">
       <Version>2.2.1</Version>
     </PackageReference>
+    <PackageReference Include="Newtonsoft.Json">
+      <Version>13.0.4</Version>
+    </PackageReference>
+    <PackageReference Include="System.IO.Compression">
+      <Version>4.3.0</Version>
+    </PackageReference>
     <PackageReference Include="Vortice.XInput">
       <Version>2.4.2</Version>
     </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="E:\Downloads\SCEllSharp-main\SCEllSharp-main\SCEllSharp\SCEllSharp.csproj">
+      <Project>{a31edec4-d4fe-5432-a30e-73efed04c6fb}</Project>
+      <Name>SCEllSharp</Name>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 

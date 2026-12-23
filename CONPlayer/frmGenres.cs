@@ -174,7 +174,7 @@ namespace cPlayer
             }
             mainForm.languageFilter = languageText;
 
-            mainForm.ReloadPlaylist(mainForm.Playlist, true, true, false);
+            mainForm.ReloadPlaylist(mainForm.Playlist, true, true);
             Close();
         }
 

@@ -5,6 +5,8 @@ using cPlayer.x360;
 using HidSharp;
 using LibForge.Midi;
 using LibForge.SongData;
+using LibOrbisPkg.PFS;
+using LibOrbisPkg.PKG;
 using LibVLCSharp.Shared;
 using LibVLCSharp.WinForms;
 using Microsoft.VisualBasic;
@@ -12,6 +14,8 @@ using MidiCS;
 using NAudio.Dsp;
 using NAudio.Wave;
 using NautilusFREE;
+using Newtonsoft.Json.Linq;
+using SCEllSharp.NPDRM;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -27,16 +31,16 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Xml.Linq;
 using Un4seen.Bass;
-using Un4seen.Bass.AddOn.Enc;
 using Un4seen.Bass.AddOn.Mix;
 using Un4seen.Bass.AddOn.Opus;
 using Un4seen.Bass.Misc;
 using Vortice.XInput;
-using static cPlayer.NemoTools;
 using static cPlayer.YARGSongFileStream;
 
 namespace cPlayer
@@ -66,9 +70,11 @@ namespace cPlayer
         public bool doAudioBacking = true;
         public bool doAudioCrowd;
         public bool doMIDIDrums = true;
-        public bool doMIDIBass = true;
-        public bool doMIDIGuitar = true;
+        public bool doMIDIBass;
+        public bool doMIDIGuitar;
         public bool doMIDIProKeys = true;
+        public bool doMIDIProGuitar = true;
+        public bool doMIDIProBass = true;
         public bool doMIDIKeys;
         public bool doMIDINoKeys;
         public bool doMIDIVocals;
@@ -79,7 +85,7 @@ namespace cPlayer
         public bool doStaticLyrics;
         public bool doScrollingLyrics = true;
         public bool doKaraokeLyrics;
-        public bool doWholeWordsLyrics = true;
+        public bool doWholeWordsLyrics;
         public bool doHarmonyLyrics = true;
         public bool doMIDINameTracks = true;
         public bool doMIDIHighlightSolos = true;
@@ -103,16 +109,10 @@ namespace cPlayer
         private string PlaylistName;
         private Song ActiveSong;
         private Song PlayingSong;
-        private Song NextSong;
-        private byte[] CurrentSongAudio;
-        private string CurrentSongAudioPath;
-        private string CurrentSongArt;
-        private string CurrentSongArtBlurred;
-        private string CurrentSongMIDI;
-        private string NextSongArtPNG;
-        private string NextSongArtJPG;
-        private string NextSongArtBlurred;
-        private string NextSongMIDI;
+        private string CurrentSongAudioPath = "";
+        private string CurrentSongArt = "";
+        private string CurrentSongArtBlurred = "";
+        private string CurrentSongMIDI = "";
         public double PlaybackSeconds;
         private double PlaybackSeek;
         private bool reset;
@@ -132,43 +132,23 @@ namespace cPlayer
         private readonly List<int> BassStreams;
         public int SpectrumID;
         public Color SpectrumColor = Color.Black;
-        private bool VideoIsPlaying;
+        public bool VideoIsPlaying;
+        public bool VideoWasPlaying;
         public List<PracticeSection> PracticeSessions;
         private string ImgToUpload;
         private string ImgURL;
         private bool showUpdateMessage;
-        private bool AlreadyTried;
         private double IntroSilence;
         private double OutroSilence;
-        private float SilenceThreshold = 0.25f;
         private bool AlreadyFading;
         private PlaylistSorting SortingStyle;
         private bool isClosing;
         private bool ShowingNotFoundMessage;
-        private readonly nTools nautilus;
         private SongData ActiveSongData;
         private readonly LibVLC _libVLC;
         public MediaPlayer _mediaPlayer;
         private readonly VideoView videoView;
-        private string[] opusFiles;
-        private string[] oggFiles;
-        private string[] mp3Files;
-        private string[] wavFiles;
-        private string[] cltFiles;
-        private string[] m4aFiles;
-        private string currentKLIC;
-        private string pkgPath;
-        private string sngPath;
-        private string psarcPath;
-        private string ghwtPath;
         private int overrideSongLength;
-        private string XML_PATH;
-        private string XMA_EXT_PATH;
-        private string XMA_PATH;
-        private string BandFusePath;
-        private readonly NemoFnFParser fnfParser;
-        public bool isPlayingM4A;
-        public string activeM4AFile;
         private OverlayForm videoOverlay;
         private gifOverlay GIFOverlay;
         private const string strSearchPlaylist = "Search...";
@@ -176,6 +156,13 @@ namespace cPlayer
         private int ChartGoal = 630;
         private const int vocalsHeight = 160;
         private const double MinVolume = 50;
+        private const float SilenceThreshold = 0.001f;
+
+        private const double SilenceIntroPadding = 0.10;
+        private const double SilenceOutroPadding = 0.15;
+
+        private const double MinimumSilenceToSkip = 0.25;
+        private const int MaximumSilenceScanSeconds = 60;
         private readonly Bitmap bmpFocusBG;
         private readonly Bitmap bmpDrumsCymbalB;
         private readonly Bitmap bmpDrumsCymbalY;
@@ -353,7 +340,7 @@ namespace cPlayer
         private bool _rbCacheBuildInProgress;
         private readonly object _rbCacheLock = new object();
         private bool _rbCacheRebuildRequested;
-        const float HighwayAngleFactor = 0.48f;
+        private float HighwayAngleFactor = 0.45f;//0.48f;
         private readonly Bitmap needleHarm1 = Resources.needle_harm1;
         private readonly Bitmap needleHarm2 = Resources.needle_harm2;
         private readonly Bitmap needleHarm3 = Resources.needle_harm3;
@@ -406,16 +393,15 @@ namespace cPlayer
         private string _lastPracticeSectionText = null;
         private bool _lastPracticeSectionVisible = false;
         private int _lastPracticeSectionIndex = -1;
-        private const double depthPower = 1.50;
-        private const float horizonPercent = 0.40f;
+        private double perspectiveRatio => HighwayAngleFactor;
         private const float overshootPx = 20f;
         private readonly HashSet<long> _stageKitTriggeredKickTicks = new HashSet<long>();
         private double _lastKickStrobeTime = -999;
         private readonly Font _lyricsFont = new Font("Segoe UI", 16f, FontStyle.Bold);
+        private readonly Font _expandedLyricsFont = new Font("Segoe UI", 48f, FontStyle.Bold);
         private readonly Dictionary<string, Bitmap> _lyricRowBgCache = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
         private Media _currentVlcMedia;
         private readonly object _vlcMediaLock = new object();
-        private int _stopInProgress;
         private Image LargeAlbumArt = null;
         private Image OriginalAlbumArt = null;
         private Color _cachedMoodColor = Color.AliceBlue;
@@ -425,7 +411,6 @@ namespace cPlayer
         private bool isResizing = false;
         private frmHelpHub helpHubForm;
         private MIDISelector midiSelectorForm;
-        private LyricSelector lyricSelectorForm;
         private ChangeLog changeLogForm;
         private MicControl micControlForm;
         private PopOutScreen secondScreen;
@@ -437,13 +422,25 @@ namespace cPlayer
         private Bitmap _cachedRBKaraokeStaticBackground;
         private Size _cachedRBKaraokeStaticBackgroundSize = Size.Empty;
         private Image _cachedRBKaraokeStaticBackgroundSource;
-        private int _applyARInProgress;
-        private volatile string _pendingAspectRatio;
         private string _currentVideoPath;
         private VideoPathType _currentVideoType;
-        private Media _currentMedia;
         private Bitmap RBStyleBackground;
+        private bool isBandFuse;
+        private bool isRocksmith;
+        private bool isGuitarPraise;
         private static readonly List<int> stageKitIndices = new List<int>();
+        private readonly SongQueue<Song> playbackQueue = new SongQueue<Song>();
+        private Song queuedSong;
+        private PreparedSong CurrentPreparedSong;
+        private PreparedSong NextPreparedSong;
+        private CancellationTokenSource preloadCancellation;
+        private Task<PreparedSong> preloadTask;
+        private Song preloadTarget;
+        private bool preloadEnabled;
+        private bool advancingPreparedSong;
+        private int playbackGeneration;
+        private CancellationTokenSource manualPreparationCancellation;
+        private TaskCompletionSource<bool> manualPreparationFinished;
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
@@ -451,10 +448,18 @@ namespace cPlayer
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
+        [DllImport(@"bin\bass_vgmstream.dll",
+        CallingConvention = CallingConvention.Cdecl,
+        ExactSpelling = true)]
+            private static extern int BASS_VGMSTREAM_StreamCreate(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string file,
+        BASSFlag flags);
+
         public frmMain()
         {
             InitializeComponent();
             Core.Initialize();
+
             hoverForm = new frmHover(this);
             statusLabel = new ToolStripLabel
             {
@@ -471,8 +476,6 @@ namespace cPlayer
             _imageBag = new ShuffleBag(rng);
             EXE = "." + "e" + "x" + "e";
             Tools = new NemoTools();
-            nautilus = new nTools();
-            fnfParser = new NemoFnFParser();
             Parser = new DTAParser();
             SongsToAdd = new List<string>();
             Playlist = new List<Song>();
@@ -481,10 +484,6 @@ namespace cPlayer
             BassStreams = new List<int>();
             favoritesList = new List<FavoriteSong> { };
             BackgroundImages = new List<string>();
-            opusFiles = new string[20];
-            oggFiles = new string[20];
-            mp3Files = new string[20];
-            m4aFiles = new string[20];
             CurrentStateBlue = new bool[8];
             CurrentStateGreen = new bool[8];
             CurrentStateRed = new bool[8];
@@ -534,7 +533,6 @@ namespace cPlayer
             {
                 RecentPlaylists[i] = "";
             }
-            SetDefaultPaths();
             if (!Directory.Exists(Application.StartupPath + "\\playlists\\"))
             {
                 Directory.CreateDirectory(Application.StartupPath + "\\playlists\\");
@@ -617,6 +615,1028 @@ namespace cPlayer
             BackgroundImages = Directory.GetFiles(path, "*.jpg", SearchOption.TopDirectoryOnly).ToList();
             BackgroundImages.AddRange(Directory.GetFiles(path, "*.png", SearchOption.TopDirectoryOnly).ToList());
             BackgroundVideos = Directory.GetFiles(path, "*.mp4", SearchOption.TopDirectoryOnly).ToList();
+        }
+
+        private sealed class SilenceScan
+        {
+            public double Duration;
+
+            public double IntroBoundary;
+            public double OutroBoundary;
+
+            public bool FoundIntro;
+            public bool FoundOutro;
+
+            public bool EntirelySilent;
+        }
+
+        private static int OpenSilenceDecoder(
+    PreparedSong prepared,
+    string audioFile)
+        {
+            const BASSFlag flags =
+                BASSFlag.BASS_STREAM_DECODE |
+                BASSFlag.BASS_SAMPLE_FLOAT;
+
+            if (prepared.AudioStreamFactories.TryGetValue(
+                audioFile, out var factory))
+            {
+                return factory();
+            }
+
+            switch (Path.GetExtension(audioFile).ToLowerInvariant())
+            {
+                case ".clt":
+                    return BandFuseAudio.CreateStream(audioFile);
+
+                case ".opus":
+                case ".fogg":
+                    return BassOpus.BASS_OPUS_StreamCreateFile(
+                        audioFile, 0L, 0L, flags);
+
+                case ".wem":
+                case ".xma":
+                    return BASS_VGMSTREAM_StreamCreate(
+                        audioFile, flags);
+
+                case ".mp3":
+                    return Bass.BASS_StreamCreateFile(
+                        audioFile, 0L, 0L,
+                        flags | BASSFlag.BASS_STREAM_PRESCAN);
+
+                default:
+                    return Bass.BASS_StreamCreateFile(
+                        audioFile, 0L, 0L, flags);
+            }
+        }
+
+        private static double ProjectHighwayDepth(
+            double t, double ratio)
+        {
+            ratio = Math.Max(0.15, Math.Min(0.95, ratio));
+
+            if (t <= 0.0)
+                return 0.0;
+
+            // Preserve the existing overshoot behavior.
+            if (t >= 1.0)
+                return 1.0 + (t - 1.0) / ratio;
+
+            return (ratio * t) /
+                   (1.0 - (1.0 - ratio) * t);
+        }
+
+        private static void ReadSilenceBlock(
+            int stream,
+            long startFrame,
+            int frameCount,
+            int channels,
+            float[] buffer,
+            CancellationToken token,
+            out int firstAudible,
+            out int lastAudible)
+        {
+            firstAudible = -1;
+            lastAudible = -1;
+
+            int bytesPerFrame = channels * sizeof(float);
+            long position = startFrame * bytesPerFrame;
+
+            if (Bass.BASS_ChannelGetPosition(stream) != position)
+            {
+                if (!Bass.BASS_ChannelSetPosition(
+                    stream, position, BASSMode.BASS_POS_BYTE))
+                {
+                    throw new IOException(
+                        "Silence analysis seek failed: " +
+                        Bass.BASS_ErrorGetCode());
+                }
+
+                if (Bass.BASS_ChannelGetPosition(stream) != position)
+                {
+                    throw new IOException(
+                        "Silence analysis seek was inaccurate.");
+                }
+            }
+
+            int framesProcessed = 0;
+
+            while (framesProcessed < frameCount)
+            {
+                token.ThrowIfCancellationRequested();
+
+                int requestedBytes =
+                    (frameCount - framesProcessed) * bytesPerFrame;
+
+                int bytesRead = Bass.BASS_ChannelGetData(
+                    stream,
+                    buffer,
+                    requestedBytes |
+                    (int)BASSData.BASS_DATA_FLOAT);
+
+                if (bytesRead <= 0 ||
+                    bytesRead > requestedBytes ||
+                    bytesRead % bytesPerFrame != 0)
+                {
+                    throw new IOException(
+                        "Unable to read audio for silence analysis.");
+                }
+
+                int framesRead = bytesRead / bytesPerFrame;
+
+                for (int frame = 0; frame < framesRead; frame++)
+                {
+                    int sampleIndex = frame * channels;
+
+                    for (int channel = 0; channel < channels; channel++)
+                    {
+                        float sample = buffer[sampleIndex + channel];
+
+                        if (float.IsNaN(sample) ||
+                            Math.Abs(sample) > SilenceThreshold)
+                        {
+                            int audibleFrame = framesProcessed + frame;
+
+                            if (firstAudible < 0)
+                                firstAudible = audibleFrame;
+
+                            lastAudible = audibleFrame;
+
+                            break;
+                        }
+                    }
+                }
+
+                framesProcessed += framesRead;
+            }
+        }
+
+        private static SilenceScan ScanSilenceStream(
+            int stream,
+            CancellationToken token,
+            bool sequentialOutro = false)
+        {
+            if (stream == 0)
+            {
+                throw new InvalidOperationException(
+                    "Unable to open silence decoder: " +
+                    Bass.BASS_ErrorGetCode());
+            }
+
+            var info = Bass.BASS_ChannelGetInfo(stream);
+
+            if (info == null || info.freq <= 0 || info.chans <= 0)
+                throw new InvalidDataException("Invalid audio stream.");
+
+            int bytesPerFrame = info.chans * sizeof(float);
+
+            long length = Bass.BASS_ChannelGetLength(stream);
+
+            if (length <= 0)
+                throw new InvalidDataException("Invalid audio length.");
+
+            long totalFrames = length / bytesPerFrame;
+
+            if (totalFrames <= 0)
+                throw new InvalidDataException("Empty audio stream.");
+
+            // Analyze one second at a time.
+            int blockFrames = info.freq;
+
+            var buffer = new float[
+                checked(blockFrames * info.chans)];
+
+            long scanFrames = Math.Min(
+                totalFrames,
+                (long)info.freq * MaximumSilenceScanSeconds);
+
+            var result = new SilenceScan
+            {
+                Duration = totalFrames / (double)info.freq,
+
+                IntroBoundary = scanFrames / (double)info.freq,
+
+                OutroBoundary =
+                    (totalFrames - scanFrames) / (double)info.freq
+            };
+
+            // INTRO
+            for (long position = 0;
+                position < scanFrames;)
+            {
+                token.ThrowIfCancellationRequested();
+
+                int frames = (int)Math.Min(
+                    blockFrames, scanFrames - position);
+
+                ReadSilenceBlock(
+                    stream,
+                    position,
+                    frames,
+                    info.chans,
+                    buffer,
+                    token,
+                    out int first,
+                    out int last);
+
+                if (first >= 0)
+                {
+                    result.IntroBoundary =
+                        (position + first) / (double)info.freq;
+
+                    result.FoundIntro = true;
+                    break;
+                }
+
+                position += frames;
+            }
+
+            // A completely silent stem must not prevent
+            // the other stems from being trimmed.
+            if (!result.FoundIntro &&
+                scanFrames == totalFrames)
+            {
+                result.EntirelySilent = true;
+                return result;
+            }
+
+            // OUTRO
+            long lowestFrame = totalFrames - scanFrames;
+            if (sequentialOutro)
+            {
+                long position = lowestFrame;
+
+                while (position < totalFrames)
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    int frames = (int)Math.Min(
+                        blockFrames, totalFrames - position);
+
+                    ReadSilenceBlock(
+                        stream,
+                        position,
+                        frames,
+                        info.chans,
+                        buffer,
+                        token,
+                        out _,
+                        out int last);
+
+                    if (last >= 0)
+                    {
+                        result.OutroBoundary =
+                            (position + last + 1) / (double)info.freq;
+
+                        result.FoundOutro = true;
+                    }
+
+                    position += frames;
+                }
+
+                return result;
+            }
+
+            for (long end = totalFrames;
+                end > lowestFrame;)
+            {
+                token.ThrowIfCancellationRequested();
+
+                long start = Math.Max(
+                    lowestFrame, end - blockFrames);
+
+                int frames = (int)(end - start);
+
+                ReadSilenceBlock(
+                    stream,
+                    start,
+                    frames,
+                    info.chans,
+                    buffer,
+                    token,
+                    out int first,
+                    out int last);
+
+                if (last >= 0)
+                {
+                    result.OutroBoundary =
+                        (start + last + 1) / (double)info.freq;
+
+                    result.FoundOutro = true;
+                    break;
+                }
+
+                end = start;
+            }
+
+            return result;
+        }
+
+        private static void AnalyzePreparedSongSilence(
+            PreparedSong prepared,
+            CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            prepared.IntroSilence = 0.0;
+            prepared.OutroSilence = 0.0;
+
+            var scans = new List<SilenceScan>();
+
+            try
+            {
+                if (prepared.AudioData.Length > 0)
+                {
+                    // Combined multichannel audio.
+                    GCHandle handle = default(GCHandle);
+                    int stream = 0;
+
+                    try
+                    {
+                        token.ThrowIfCancellationRequested();
+
+                        handle = GCHandle.Alloc(
+                            prepared.AudioData,
+                            GCHandleType.Pinned);
+
+                        stream = Bass.BASS_StreamCreateFile(
+                            handle.AddrOfPinnedObject(),
+                            0L,
+                            prepared.AudioData.Length,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+
+                        scans.Add(ScanSilenceStream(stream, token));
+                    }
+                    finally
+                    {
+                        if (stream != 0)
+                            Bass.BASS_StreamFree(stream);
+
+                        if (handle.IsAllocated)
+                            handle.Free();
+                    }
+                }
+                else
+                {
+                    // Individual audio files or stems.
+                    foreach (var audioFile in prepared.AudioFiles)
+                    {
+                        token.ThrowIfCancellationRequested();
+
+                        int stream = OpenSilenceDecoder(
+                            prepared, audioFile);
+
+                        try
+                        {
+                            var extension = Path.GetExtension(audioFile);
+
+                            bool expensiveSeek =
+                                extension.Equals(".clt",
+                                    StringComparison.OrdinalIgnoreCase) ||
+                                extension.Equals(".xma",
+                                    StringComparison.OrdinalIgnoreCase);
+
+                            scans.Add(ScanSilenceStream(
+                                stream, token, expensiveSeek));
+                        }
+                        finally
+                        {
+                            if (stream != 0)
+                                Bass.BASS_StreamFree(stream);
+                        }
+                    }
+                }
+
+                if (scans.Count == 0)
+                    return;
+
+                double duration = scans.Max(s => s.Duration);
+
+                var audibleStreams = scans
+                    .Where(s => !s.EntirelySilent)
+                    .ToList();
+
+                if (audibleStreams.Count == 0)
+                    return;
+
+                bool foundIntro = audibleStreams.Any(
+                    s => s.FoundIntro);
+
+                bool foundOutro = audibleStreams.Any(
+                    s => s.FoundOutro);
+
+                double intro = Math.Max(
+                    0.0,
+                    audibleStreams.Min(s => s.IntroBoundary) -
+                    SilenceIntroPadding);
+
+                double outro = Math.Min(
+                    duration,
+                    audibleStreams.Max(s => s.OutroBoundary) +
+                    SilenceOutroPadding);
+
+                token.ThrowIfCancellationRequested();
+
+                if (foundIntro &&
+                    intro >= MinimumSilenceToSkip &&
+                    intro < outro)
+                {
+                    prepared.IntroSilence = intro;
+                }
+
+                if (foundOutro &&
+                    duration - outro >= MinimumSilenceToSkip &&
+                    outro > prepared.IntroSilence)
+                {
+                    prepared.OutroSilence = outro;
+                }
+
+                double outroSkipped = prepared.OutroSilence > 0
+                    ? duration - prepared.OutroSilence
+                    : 0.0;
+
+                Debug.WriteLine(
+                    $"[SILENCE] {prepared.Entry.Name}: " +
+                    $"Intro skip {prepared.IntroSilence:F3}s, " +
+                    $"Outro skip {outroSkipped:F3}s, " +
+                    $"Duration {duration:F3}s " +
+                    $"({timer.ElapsedMilliseconds} ms)");
+            }
+            catch (OperationCanceledException)
+                when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Silence detection must never prevent
+                // an otherwise valid song from playing.
+                prepared.IntroSilence = 0.0;
+                prepared.OutroSilence = 0.0;
+
+                Debug.WriteLine(
+                    "[SILENCE] Analysis unavailable: " +
+                    ex.Message);
+            }
+        }
+
+        private async Task<PreparedSong> PrepareManualSongAsync(
+            Song song,
+            Task previous,
+            CancellationToken token,
+            Action<PreparedSong, CancellationToken> prepare)
+        {
+            // Allow cancelled background preparation to finish
+            // before starting manual preparation.
+            if (previous != null)
+            {
+                await previous;
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            return await PrepareSongAsync(song, token, prepare).ConfigureAwait(true);
+        }
+
+        private Action<PreparedSong, CancellationToken> GetSongPreparer()
+        {
+            if (xbox360.Checked)
+                return PrepareCON;
+
+            if (pS3.Checked)
+                return PreparePS3;
+
+            if (wii.Checked)
+                return PrepareWii;
+
+            if (rb4PS4.Checked)
+                return PreparePS4;
+
+            if (rockRevolution.Checked)
+                return PrepareRockRevolution;
+
+            if (guitarPraise.Checked)
+                return PrepareGuitarPraise;
+
+            if (ultraStarDeluxe.Checked)
+                return PrepareUltraStar;
+
+            if (powerGig.Checked)
+                return PreparePowerGig;
+
+            if (bandFuse.Checked)
+                return PrepareBandFuse;
+
+            if (rockSmith.Checked)
+                return PrepareRocksmith;
+
+            if (guitarHero.Checked)
+                return PrepareGHWT;
+
+            if (yarg.Checked)
+                return PrepareYarg;
+
+            if (fortNite.Checked)
+                return PrepareFortnite;
+
+            if (karaokeMP3G.Checked)
+                return PrepareKaraokeSong;
+
+            return null;
+        }
+
+        private void CancelPreload()
+        {
+            var owner = preloadCancellation;
+
+            preloadCancellation = null;
+            preloadTarget = null;
+
+            var ready = NextPreparedSong;
+            NextPreparedSong = null;
+
+            owner?.Cancel();
+
+            ready?.Dispose();
+
+            // Keep preloadTask until the worker has finished cleaning up.
+        }
+
+        private void RefreshUpcomingSong()
+        {
+            if (isClosing || !preloadEnabled || PlayingSong == null)
+            {
+                CancelPreload();
+                return;
+            }
+
+            var target = SelectUpcomingSong();
+            var prepare = GetSongPreparer();
+
+            // Unsupported format, empty playlist, looping,
+            // or a playlist containing only the current song.
+            if (prepare == null ||
+                target == null ||
+                ReferenceEquals(target, PlayingSong))
+            {
+                CancelPreload();
+                return;
+            }
+
+            // Already prepared or currently being prepared.
+            if (NextPreparedSong?.Matches(target) == true ||
+                ReferenceEquals(preloadTarget, target))
+            {
+                return;
+            }
+
+            // The upcoming song has changed.
+            CancelPreload();
+
+            var previous = preloadTask;
+            var owner = new CancellationTokenSource();
+
+            preloadCancellation = owner;
+            preloadTarget = target;
+
+            preloadTask = RunPreloadAsync(
+                previous,
+                owner,
+                PlayingSong,
+                target,
+                prepare);
+        }
+
+        private async Task<PreparedSong> RunPreloadAsync(
+            Task previous,
+            CancellationTokenSource owner,
+            Song current,
+            Song target,
+            Action<PreparedSong, CancellationToken> prepare)
+        {
+            var token = owner.Token;
+
+            PreparedSong pending = null;
+
+            try
+            {
+                // Allow the caller to finish assigning preloadTask.
+                #pragma warning disable CRR0029
+                    await Task.Yield();
+                #pragma warning restore CRR0029
+
+                // Allow any cancelled preparation to finish
+                // before starting another one.
+                if (previous != null)
+                {
+                    await previous;
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                Debug.WriteLine(
+                    "[PRELOAD] Starting: " + target.Name);
+
+                var timer = Stopwatch.StartNew();
+
+                pending = await PrepareSongAsync(
+                    target,
+                    token,
+                    prepare).ConfigureAwait(true);
+
+                // Confirm that this preparation is still relevant.
+                if (token.IsCancellationRequested ||
+                    isClosing ||
+                    !ReferenceEquals(preloadCancellation, owner) ||
+                    !ReferenceEquals(PlayingSong, current) ||
+                    !ReferenceEquals(queuedSong, target) ||
+                    !pending.Matches(target) ||
+                    prepare != GetSongPreparer())
+                {
+                    return null;
+                }
+
+                NextPreparedSong = pending;
+
+                // Ownership has transferred to NextPreparedSong.
+                pending = null;
+
+                Debug.WriteLine("[PRELOAD] Ready: " + target.Name +
+                    " (" + timer.ElapsedMilliseconds + " ms)");
+
+                if (NextPreparedSong.AudioData != null &&
+                    NextPreparedSong.AudioData.Length > 0)
+                {
+                    Debug.WriteLine("[PRELOAD] Audio buffer: " +
+                        (NextPreparedSong.AudioData.Length /
+                            1048576.0).ToString("0.0") + " MB");
+
+                    Debug.WriteLine("[PRELOAD] Managed memory: " +
+                        (GC.GetTotalMemory(false) /
+                            1048576.0).ToString("0.0") + " MB");
+                }
+                return NextPreparedSong;
+            }
+            catch (OperationCanceledException)
+                when (token.IsCancellationRequested)
+            {
+                Debug.WriteLine(
+                    "[PRELOAD] Cancelled: " + target.Name);
+
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "[PRELOAD] Failed: " + target.Name +
+                    " " + ex);
+
+                return null;
+            }
+            finally
+            {
+                // Dispose of any result that was never accepted.
+                pending?.Dispose();
+
+                // An older worker must never clear a newer worker.
+                if (ReferenceEquals(preloadCancellation, owner))
+                {
+                    preloadCancellation = null;
+                    preloadTarget = null;
+                    preloadTask = null;
+                }
+
+                owner.Dispose();
+            }
+        }
+
+        private Action<PreparedSong> GetSongActivator()
+        {
+            if (xbox360.Checked ||
+                pS3.Checked ||
+                wii.Checked ||
+                rb4PS4.Checked)
+            {
+                return ApplyPreparedRockBand;
+            }
+
+            if (rockRevolution.Checked)
+                return ApplyPreparedRockRevolution;
+
+            if (guitarPraise.Checked)
+                return ApplyPreparedGuitarPraise;
+
+            if (ultraStarDeluxe.Checked)
+                return ApplyPreparedUltraStar;
+
+            if (powerGig.Checked)
+                return ApplyPreparedPowerGig;
+
+            if (bandFuse.Checked)
+                return ApplyPreparedBandFuse;
+
+            if (rockSmith.Checked)
+                return ApplyPreparedRocksmith;
+
+            if (guitarHero.Checked)
+                return ApplyPreparedGHWT;
+
+            if (yarg.Checked)
+                return ApplyPreparedIniSong;
+
+            if (fortNite.Checked)
+                return ApplyPreparedFortnite;
+
+            if (karaokeMP3G.Checked)
+                return ApplyPreparedKaraoke;
+
+            return null;
+        }
+
+        private void ReleaseCurrentPreparedSong()
+        {
+            var previous = CurrentPreparedSong;
+
+            CurrentPreparedSong = null;
+
+            previous?.Dispose();
+        }
+
+        private void ApplyPreparedRockBand(PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioData == null ||
+                prepared.AudioData.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "The prepared Rock Band song is incomplete.");
+            }
+
+            isBandFuse = false;
+            isRocksmith = false;
+            isGuitarPraise = false;
+
+            Parser.Songs = new List<SongData>
+            {
+                prepared.Metadata
+            };
+
+            ActiveSongData = prepared.Metadata;
+
+            currHOPOThreshold = prepared.Metadata.HOPOThreshold;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+
+            CurrentSongAudioPath = "";
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+
+            Debug.WriteLine(
+                "[CON] Activated " +
+                prepared.Metadata.Artist + " - " +
+                prepared.Metadata.Name);
+        }
+
+        private void ApplyPreparedRockRevolution(
+        PreparedSong prepared)
+        {
+            Parser.Songs = new List<SongData>
+            {
+                prepared.Metadata
+            };
+
+            ActiveSongData = prepared.Metadata;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+        private async Task<PreparedSong> TakePreparedSongAsync(Song target)
+        {
+            if (target == null)
+                return null;
+
+            // The requested song is still being prepared.
+            if (ReferenceEquals(preloadTarget, target) &&
+            preloadTask != null)
+            {
+                var task = preloadTask;
+
+                string waitingMessage =
+                    "Preparing next song: " +
+                    target.Artist + " - " + target.Name + "...";
+
+                bool waiting = !task.IsCompleted;
+
+                if (waiting)
+                {
+                    UpdateTimer.Stop();
+                    statusLabel.Text = waitingMessage;
+
+                    Debug.WriteLine(
+                        "[PLAYBACK] Waiting for preparation: " +
+                        target.Name);
+                }
+
+                try
+                {
+                    await task;
+                }
+                finally
+                {
+                    if (waiting &&
+                        !isClosing &&
+                        statusLabel.Text == waitingMessage)
+                    {
+                        UpdateStats();
+                    }
+                }
+            }
+
+            // Preparation failed, was cancelled, or became obsolete.
+            if (NextPreparedSong == null ||
+                !NextPreparedSong.Matches(target) ||
+                !ReferenceEquals(queuedSong, target))
+            {
+                return null;
+            }
+
+            // Transfer ownership before stopping current playback.
+            var prepared = NextPreparedSong;
+
+            NextPreparedSong = null;
+
+            Debug.WriteLine(
+                "[PLAYBACK] Taking prepared song: " +
+                target.Name);
+
+            return prepared;
+        }
+
+        private void EndPreloading()
+        {
+            playbackGeneration++;
+
+            preloadEnabled = false;
+            manualPreparationCancellation?.Cancel();
+            CancelPreload();
+        }
+
+        private static async Task<PreparedSong> PrepareSongAsync(
+    Song song,
+    CancellationToken token,
+    Action<PreparedSong, CancellationToken> prepare)
+        {
+            token.ThrowIfCancellationRequested();
+
+            var result = new PreparedSong(song);
+
+            try
+            {
+                await Task.Run(() =>
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    Directory.CreateDirectory(result.Workspace);
+
+                    prepare(result, token);
+
+                    token.ThrowIfCancellationRequested();
+
+                    AnalyzePreparedSongSilence(result, token);
+
+                    token.ThrowIfCancellationRequested();
+
+                }, token).ConfigureAwait(true);
+
+                token.ThrowIfCancellationRequested();
+
+                return result;
+            }
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
+        }
+
+        private bool TrySeekAllAudioStreams(double time)
+        {
+            time = Math.Max(0.0, time);
+
+            if (BassStreams == null || BassStreams.Count == 0)
+                return false;
+
+            bool success = true;
+
+            foreach (var stream in BassStreams)
+            {
+                long position = Bass.BASS_ChannelSeconds2Bytes(
+                    stream, time);
+
+                if (position < 0)
+                {
+                    success = false;
+                    continue;
+                }
+
+                long length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length > 0 && position >= length)
+                {
+                    var info = Bass.BASS_ChannelGetInfo(stream);
+
+                    if (info == null || info.chans <= 0)
+                    {
+                        success = false;
+                        continue;
+                    }
+
+                    int bytesPerFrame = info.chans * sizeof(float);
+
+                    position = Math.Max(
+                        0L, length - bytesPerFrame);
+                }
+
+                if (!BassMix.BASS_Mixer_ChannelSetPosition(
+                    stream, position))
+                {
+                    Debug.WriteLine(
+                        "[PLAYBACK] Seek failed: " +
+                        Bass.BASS_ErrorGetCode());
+
+                    success = false;
+                }
+            }
+
+            return success;
+        }
+
+        private List<Song> GetVisiblePlaylist()
+        {
+            var songs = new List<Song>(lstPlaylist.Items.Count);
+
+            foreach (ListViewItem item in lstPlaylist.Items)
+            {
+                int index;
+
+                if (!int.TryParse(item.SubItems[0].Text, out index))
+                    continue;
+
+                index--;
+
+                if (index < 0 || index >= Playlist.Count)
+                    continue;
+
+                songs.Add(Playlist[index]);
+            }
+
+            return songs;
+        }
+
+        private Song SelectUpcomingSong()
+        {
+            if (PlayingSong == null || lstPlaylist.Items.Count == 0)
+            {
+                queuedSong = null;
+                playbackQueue.Invalidate();
+                return null;
+            }
+
+            if (picLoop.Tag?.ToString() == "loop")
+            {
+                queuedSong = PlayingSong;
+                return queuedSong;
+            }
+
+            var songs = GetVisiblePlaylist();
+
+            bool shuffle = picShuffle.Tag?.ToString() == "shuffle";
+
+            queuedSong = playbackQueue.Peek(
+                songs, PlayingSong, shuffle);
+
+            if (queuedSong != null)
+            {
+                Debug.WriteLine(
+                    "[QUEUE] Upcoming: " +
+                    queuedSong.Artist + " - " + queuedSong.Name);
+            }
+
+            return queuedSong;
         }
 
         public void ApplyMasterVolume()
@@ -868,17 +1888,6 @@ namespace cPlayer
             }
         }
 
-        private void SetDefaultPaths()
-        {
-            CurrentSongArt = Path.GetTempPath() + "play.png";
-            CurrentSongArtBlurred = Path.GetTempPath() + "playb.png";
-            CurrentSongMIDI = Path.GetTempPath() + "play.mid";
-            NextSongArtPNG = Path.GetTempPath() + "next.png";
-            NextSongArtJPG = Path.GetTempPath() + "next.jpg";
-            NextSongArtBlurred = Path.GetTempPath() + "nextb.png";
-            NextSongMIDI = Path.GetTempPath() + "next.mid";
-        }
-
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Close();
@@ -929,22 +1938,14 @@ namespace cPlayer
                 }
             }
 
-            if (!yarg.Checked && !fortNite.Checked && !guitarHero.Checked)
-            {
-                /*Tools.DeleteFile(CurrentSongArt);
-                Tools.DeleteFile(CurrentSongArtBlurred);
-                Tools.DeleteFile(CurrentSongMIDI);
-                Tools.DeleteFile(NextSongArtPNG);
-                Tools.DeleteFile(NextSongArtJPG);
-                Tools.DeleteFile(NextSongArtBlurred);
-                Tools.DeleteFile(NextSongMIDI);*/
-            }
             DoClickStop();
             PlaylistPath = "";
             PlaylistName = "";
             Playlist = new List<Song>();
             statusLabel.Text = "";
             lstPlaylist.Items.Clear();
+            playbackQueue.Reset();
+            queuedSong = null;
             lblClearSearch_MouseClick(null, null);
             ClearAll();
             ClearVisuals();
@@ -952,14 +1953,18 @@ namespace cPlayer
             PlayingSong = null;
             Text = AppName;
             DeleteUsedFiles();
-            Tools.DeleteFile(activeM4AFile);
-            activeM4AFile = "";
         }
 
         private void ClearAll()
         {
             reset = true;
             StopPlayback();
+            ReleaseCurrentPreparedSong();
+            CurrentSongArt = "";
+            CurrentSongArtBlurred = "";
+            CurrentSongMIDI = "";
+            CurrentSongAudioPath = "";
+            CHVideoPath = "";
             videoView.Visible = false;
             picPreview.Image = Resources.default_art;
             picPreview.Cursor = Cursors.Default;
@@ -991,6 +1996,9 @@ namespace cPlayer
             PlayingSong = null;
             MIDITools.Initialize(true);
             AlreadyFading = false;
+            isBandFuse = false;
+            isGuitarPraise = false;
+            isRocksmith = false;
             reset = false;
         }
 
@@ -1020,15 +2028,17 @@ namespace cPlayer
             else if (pS3.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetFileName(file) == "songs.dta").ToList());
-                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".pkg").ToList());
+                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".pkg" && GetPkgType(file) == PkgType.PS3).ToList());
             }
             else if (rb4PS4.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => file.EndsWith("_ps4")).ToList());
+                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".pkg" && GetPkgType(file) == PkgType.PS4).ToList());
             }
             else if (rockSmith.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".psarc").ToList());
+                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".dat").ToList());
             }
             else if (wii.Checked)
             {
@@ -1046,7 +2056,24 @@ namespace cPlayer
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".xml").ToList());
             }
-
+            else if (rockRevolution.Checked)
+            {
+                SongsToAdd.AddRange(files.Where(RockRevolutionSong.IsSongFile));
+            }
+            else if (guitarPraise.Checked)
+            {
+                SongsToAdd.AddRange(files.Where(GuitarPraiseConverter.IsMainAudioFile));
+            }
+            else if (ultraStarDeluxe.Checked)
+            {
+                SongsToAdd.AddRange(files.Where(file =>
+                    Path.GetExtension(file).Equals(".txt", StringComparison.OrdinalIgnoreCase)
+                    && UltraStarConverter.IsUltraStarFile(file)));
+            }
+            else if (karaokeMP3G.Checked)
+            {
+                SongsToAdd.AddRange(GetKaraokeCandidates(files, true));
+            }
             if (!SongsToAdd.Any())
             {
                 MessageBox.Show(files.Count() == 1 ? "That's not a valid file" : "Those are not valid files", AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
@@ -1098,37 +2125,7 @@ namespace cPlayer
             GIFOverlay.Show();
             GIFOverlay.Start();
             UpdateOverlayPosition();
-        }
-
-        private bool ValidateDTAFile(string file, bool message)
-        {
-            if (string.IsNullOrEmpty(file) || !File.Exists(file)) return false;
-            CreateHiddenFolder();
-            if (xbox360.Checked)
-            {
-                if (!Parser.ExtractDTA(file))
-                {
-                    if (message)
-                    {
-                        MessageBox.Show("Something went wrong extracting the songs.dta file, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                    return false;
-                }
-            }
-            if (!Parser.ReadDTA(xbox360.Checked ? Parser.DTA : File.ReadAllBytes(file)) || !Parser.Songs.Any())
-            {
-                if (message)
-                {
-                    MessageBox.Show("Something went wrong reading that songs.dta file, can't add to the playlist", AppName,
-                        MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                return false;
-            }
-            if (Parser.Songs.Count == 1) return true;
-            isScanning = true;
-            UpdateNotifyTray();
-            return true;
-        }
+        }        
 
         private bool ValidateNewSong(SongData song, int index, string location, bool scanning, bool message, out Song newsong)
         {
@@ -1185,67 +2182,321 @@ namespace cPlayer
             return false;
         }
 
-        private void loadPS4Files(string ps4File, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+        public static bool ExtractFPKG(
+            string pkgPath,
+            string outPath,
+            bool requireSingleSong = true,
+            string passcode = null,
+            bool message = true,
+            CancellationToken token = default(CancellationToken))
         {
-            var Parser = new DTAParser();
+            if (!File.Exists(pkgPath) ||
+                string.IsNullOrWhiteSpace(outPath))
+            {
+                return false;
+            }
+
+            if (GetPkgType(pkgPath) != PkgType.PS4)
+            {
+                if (message)
+                {
+                    MessageBox.Show("Not a valid PS4 .pkg file", "cPlayer", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                }
+                return false;
+            }
+
+            try
+            {
+                string root = Path.GetFullPath(outPath);                
+                Directory.CreateDirectory(root);
+
+                // Require an empty extraction directory.
+                if (Directory.EnumerateFileSystemEntries(root).Any()) return false;
+
+                string rootPrefix = root.TrimEnd(
+                    Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+
+                // Read the package metadata without memory mapping.
+                Pkg pkg;
+
+                using (var s = File.OpenRead(pkgPath))
+                {
+                    pkg = new PkgReader(s).ReadPkg();
+                }
+
+                var ekpfs = EkPfsFromPasscode(pkg, passcode);
+
+                long pfsOffset = checked((long)pkg.Header.pfs_image_offset);
+                long pfsSize = checked((long)pkg.Header.pfs_image_size);
+
+                // Open the package using a regular FileStream.
+                using (var fs = File.OpenRead(pkgPath))
+                {
+                    if (pfsOffset < 0 ||
+                        pfsSize <= 0 ||
+                        pfsOffset > fs.Length ||
+                        pfsSize > fs.Length - pfsOffset)
+                    {
+                        throw new InvalidDataException("Invalid PFS image offset or size.");
+                    }
+
+                    using (var reader = new LibOrbisPkg.Util.StreamReader(
+                        fs, pfsOffset))
+                    {
+                        var outerPfs = new PfsReader(
+                            reader,
+                            pkg.Header.pfs_flags,
+                            ekpfs,
+                            null,
+                            null);
+
+                        var pfsImage = outerPfs.GetFile("pfs_image.dat");
+
+                        if (pfsImage == null)
+                        {
+                            throw new InvalidDataException(
+                                "Missing inner PFS image.");
+                        }
+
+                        var inner = new PfsReader(
+                            new PFSCReader(pfsImage.GetView()));
+
+                        var files = inner.GetAllFiles().ToList();
+
+                        int songCount = files.Count(f =>
+                            f.FullName.EndsWith(
+                                ".songdta_ps4",
+                                StringComparison.OrdinalIgnoreCase));
+
+                        if (songCount == 0)
+                        {
+                            if (message)
+                            {
+                                MessageBox.Show(
+                                    $"{Path.GetFileName(pkgPath)}\n" +
+                                    "No Rock Band 4 song metadata was found in this .pkg file.",
+                                    "cPlayer",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Warning);
+                            }
+                            return false;
+                        }
+
+                        if (requireSingleSong && songCount > 1)
+                        {
+                            if (message)
+                            {
+                                MessageBox.Show(
+                                    $"{Path.GetFileName(pkgPath)}\n" +
+                                    $"This package contains {songCount} songs.\n" +
+                                    "cPlayer only supports individual song .pkg files.\n" +
+                                    "Try dePACKing with Nautilus.",
+                                    "cPlayer",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Warning);
+                            }
+                            return false;
+                        }
+
+                        // Reuse a single 64 KB buffer for all files.
+                        var buffer = new byte[0x10000];
+
+                        foreach (var f in files)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            string relativePath = f.FullName
+                                .Replace('\\', '/')
+                                .TrimStart('/');
+
+                            // Reject unsafe archive filenames.
+                            var parts = relativePath.Split('/');
+
+                            if (parts.Any(p =>
+                                string.IsNullOrEmpty(p) ||
+                                p == "." ||
+                                p == ".." ||
+                                p.IndexOfAny(
+                                    Path.GetInvalidFileNameChars()) >= 0))
+                            {
+                                throw new IOException("Invalid archive path: " + f.FullName);
+                            }
+
+                            string path = Path.GetFullPath(
+                                Path.Combine(
+                                    root,
+                                    relativePath.Replace(
+                                        '/', Path.DirectorySeparatorChar)));
+
+                            // Never extract outside the destination.
+                            if (!path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                throw new IOException("Unsafe archive path: " + f.FullName);
+                            }
+
+                            Directory.CreateDirectory(
+                                Path.GetDirectoryName(path));
+
+                            long remaining = f.size;
+                            long position = 0;
+
+                            using (var view = f.GetView())
+                            using (var file = new FileStream(
+                                path,
+                                FileMode.CreateNew,
+                                FileAccess.Write))
+                            {
+                                file.SetLength(remaining);
+
+                                while (remaining > 0)
+                                {
+                                    int toRead = (int)Math.Min(
+                                        remaining, buffer.Length);
+
+                                    view.Read(
+                                        position, buffer, 0, toRead);
+
+                                    file.Write(buffer, 0, toRead);
+
+                                    position += toRead;
+                                    remaining -= toRead;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("FPKG extraction failed: " + ex);
+                return false;
+            }
+        }
+
+        private static string GetPS4BasePath(
+            string input,
+            string workspace,
+            CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+
+            if (string.Equals(
+                Path.GetExtension(input),
+                ".pkg",
+                StringComparison.OrdinalIgnoreCase))
+            {
+                var timer = Stopwatch.StartNew();
+
+                var folder = Path.Combine(workspace, "fpkg");
+
+                if (!ExtractFPKG(
+                    input,
+                    folder,
+                    requireSingleSong: true,
+                    message: false,
+                    token: token))
+                {
+                    throw new InvalidDataException(
+                        "Unable to extract individual-song PS4 FPKG.");
+                }
+
+                var files = Directory.GetFiles(
+                    folder,
+                    "*.songdta_ps4",
+                    SearchOption.AllDirectories);
+
+                if (files.Length != 1)
+                {
+                    throw new InvalidDataException(
+                        "Expected exactly one RB4 song in the package.");
+                }
+
+                input = files[0];
+
+                Debug.WriteLine(
+                    "[PS4] FPKG extraction: " +
+                    timer.ElapsedMilliseconds + " ms");
+            }
+
+            return Path.Combine(
+                Path.GetDirectoryName(input),
+                Path.GetFileNameWithoutExtension(input));
+        }
+
+        private static SongData ReadPS4Metadata(string path)
+        {
+            var parser = new DTAParser();
+
             var song = new SongData();
-            Parser.Songs = new List<SongData>();
             song.Initialize();
 
-            //this should work with any _ps4 file as input rather than forcing songdta_ps4 to be the input file
-            var path = Path.GetDirectoryName(ps4File) + "\\" + Path.GetFileNameWithoutExtension(ps4File);
-            var DTA_PS4 = path + ".songdta_ps4";
-            string PNG_PS4 = path + ".png_ps4";
-            string PNG = path + ".png";
-            var MIDI_PS4 = path + ".rbmid_ps4";
-            var MIDI = path + ".mid";
-            string MOGG = path + ".mogg";
-            string MOGG_DTA = path + ".mogg.dta";
-
-            var dtaBytes = File.ReadAllBytes(DTA_PS4);
-            using (MemoryStream ms = new MemoryStream(dtaBytes))
+            using (var ms = File.OpenRead(path + ".songdta_ps4"))
             {
                 var ps4Data = new SongDataReader(ms);
                 var songData = ps4Data.Read();
+
                 song.SongId = (int)songData.SongId;
                 song.GameVersion = songData.Version;
                 song.PreviewStart = (int)songData.PreviewStart;
                 song.PreviewEnd = (int)songData.PreviewEnd;
+
                 song.Name = songData.Name;
                 song.Artist = songData.Artist;
                 song.Album = songData.AlbumName;
+
                 song.YearReleased = songData.AlbumYear;
                 song.TrackNumber = songData.AlbumTrackNumber;
-                song.Genre = Parser.doGenre(songData.Genre, false);
+
+                song.Genre = parser.doGenre(songData.Genre, false);
                 song.RawGenre = songData.Genre;
+
                 song.Length = (int)songData.SongLength;
-                song.GuitarDiff = Parser.GuitarDiff((int)songData.GuitarRank);
-                song.BassDiff = Parser.BassDiff((int)songData.BassRank);
-                song.DrumsDiff = Parser.DrumDiff((int)songData.DrumRank);
-                song.VocalsDiff = Parser.VocalsDiff((int)songData.VocalsRank);
-                song.BandDiff = Parser.BandDiff((int)songData.BandRank);
-                song.KeysDiff = Parser.KeysDiff((int)songData.KeysRank);
-                song.ProKeysDiff = Parser.ProKeysDiff((int)songData.RealKeysRank);
+
+                song.GuitarDiff =
+                    parser.GuitarDiff((int)songData.GuitarRank);
+
+                song.BassDiff =
+                    parser.BassDiff((int)songData.BassRank);
+
+                song.DrumsDiff =
+                    parser.DrumDiff((int)songData.DrumRank);
+
+                song.VocalsDiff =
+                    parser.VocalsDiff((int)songData.VocalsRank);
+
+                song.BandDiff =
+                    parser.BandDiff((int)songData.BandRank);
+
+                song.KeysDiff =
+                    parser.KeysDiff((int)songData.KeysRank);
+
+                song.ProKeysDiff =
+                    parser.ProKeysDiff((int)songData.RealKeysRank);
+
                 song.Master = !songData.Cover;
                 song.VocalParts = songData.VocalParts;
                 song.ShortName = songData.Shortname;
                 song.Source = songData.GameOrigin;
-                Parser.Songs.Add(song);
             }
 
-            //convert album art
-            Image img = null;
-            using (var fileStream = new FileStream(PNG_PS4, FileMode.Open, FileAccess.Read))
-            {
-                var converter = new TextureConverter();
-                img = converter.ToBitmap(TextureReader.ReadStream(fileStream), 0);
-            }
-            img.Save(PNG, ImageFormat.Png);
-            img.Dispose();
+            ReadPS4MoggDta(path + ".mogg.dta", song, parser);
 
-            //convert and decrypt audio file
-            var sr = new StreamReader(MOGG_DTA);
-            try
+            return song;
+        }
+
+        private static void ReadPS4MoggDta(
+            string path,
+            SongData song,
+            DTAParser Parser)
+        {
+            using (var sr = new StreamReader(path))
             {
                 while (sr.Peek() >= 0)
                 {
@@ -1355,1541 +2606,3969 @@ namespace cPlayer
                     }
                 }
             }
-            catch (Exception ex)
-            {
-                if (message)
-                {
-                    MessageBox.Show("Error processing that .mogg.dta file:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                }
-                sr.Dispose();
-                return;
-            }
-            sr.Dispose();
+        }
 
-            unsafe
+        private static void PreparePS4Assets(
+            PreparedSong result,
+            string path,
+            SongData song,
+            CancellationToken token,
+            bool includeArtwork)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var tools = new NemoTools();
+            var audio = new nTools();
+
+            result.Metadata = song;
+
+            token.ThrowIfCancellationRequested();
+
+            // Audio
+            var mogg = File.ReadAllBytes(path + ".mogg");
+
+            Debug.WriteLine(
+                "[PS4] MOGG reading: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            timer.Restart();
+
+            if (!audio.DecM(
+                mogg, false, true, DecryptMode.ToMemory) ||
+                audio.NextSongOggData == null ||
+                audio.NextSongOggData.Length == 0)
             {
-                var bytes = File.ReadAllBytes(MOGG);
-                fixed (byte* ptr = bytes)
-                {
-                    if (!TheMethod3.decrypt_mogg(ptr, (uint)bytes.Length)) return;
-                    nautilus.ReleaseStreamHandle(true);
-                    if (!nautilus.RemoveMHeader(bytes, true, DecryptMode.ToMemory, "")) return;
-                }
+                throw new InvalidDataException(
+                    "Unable to process RB4 audio.");
             }
 
-            Song newSong;
-            if (!ValidateNewSong(song, 0, ps4File, scanning, message, out newSong))
-            {
-                return;
-            }
+            result.AudioData = audio.NextSongOggData;
 
-            if (!scanning)
+            audio.NextSongOggData = null;
+            mogg = null;
+
+            Debug.WriteLine(
+                "[PS4] Audio processing: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI conversion
+            timer.Restart();
+
+            var rbmid = path + ".rbmid_ps4";
+
+            var midi = Path.Combine(
+                result.Workspace, "notes.mid");
+
+            try
             {
-                try
+                if (File.Exists(rbmid))
                 {
-                    //convert MIDI file
-                    if (File.Exists(MIDI_PS4))
+                    using (var input = File.OpenRead(rbmid))
                     {
-                        Tools.DeleteFile(CurrentSongMIDI);
-                        Tools.DeleteFile(MIDI);
-                        NextSongMIDI = "";
-                        MIDITools.Initialize(true);
+                        var rb4mid = RBMidReader.ReadStream(input);
+                        var rb3mid = RBMidConverter.ToMid(rb4mid);
 
-                        using (var inStream = File.OpenRead(MIDI_PS4))
+                        using (var output = File.Create(midi))
                         {
-                            var rb4mid = RBMidReader.ReadStream(inStream);
-                            var rb3mid = RBMidConverter.ToMid(rb4mid);
-
-                            using (var outStream = File.Create(MIDI))
-                            {
-                                MidiFileWriter.WriteSMF(rb3mid, outStream);
-                            }
+                            MidiFileWriter.WriteSMF(rb3mid, output);
                         }
-                        if (CancelWorkers) return;
+                    }
 
-                        newSong.BPM = 120;//default in case something fails below
-                        currHOPOThreshold = song.HOPOThreshold;
-                        NextSongMIDI = MIDI;
-                        if (File.Exists(NextSongMIDI))
+                    if (IsStandardMidiFile(midi))
+                    {
+                        result.MidiPath = midi;
+                    }
+                }
+
+                // Support an existing converted MIDI if available.
+                if (string.IsNullOrEmpty(result.MidiPath) &&
+                    IsStandardMidiFile(path + ".mid"))
+                {
+                    File.Copy(path + ".mid", midi, true);
+
+                    result.MidiPath = midi;
+                }
+            }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[PS4] MIDI conversion failed: " + ex.Message);
+            }
+
+            Debug.WriteLine(
+                "[PS4] MIDI preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            if (!includeArtwork)
+                return;
+
+            // Album artwork
+            timer.Restart();
+
+            try
+            {
+                var ps4Art = path + ".png_ps4";
+
+                var cover = Path.Combine(
+                    result.Workspace, "cover.png");
+
+                var blurred = Path.Combine(
+                    result.Workspace, "cover_blurred.png");
+
+                if (File.Exists(ps4Art))
+                {
+                    using (var input = File.OpenRead(ps4Art))
+                    {
+                        var converter = new TextureConverter();
+
+                        using (var image = converter.ToBitmap(
+                            TextureReader.ReadStream(input), 0))
                         {
-                            MIDITools.Initialize(false);
-                            if (MIDITools.ReadMIDIFile(NextSongMIDI, song.HOPOThreshold, false))
-                            {
-                                newSong.BPM = MIDITools.MIDIInfo.AverageBPM;
-                            }
-                        }
-                        else
-                        {
-                            MIDITools.Initialize(true);
-                            Tools.DeleteFile(CurrentSongMIDI);
+                            image.Save(cover, ImageFormat.Png);
                         }
                     }
                 }
-                catch
+                else if (File.Exists(path + ".png"))
                 {
-                    Tools.DeleteFile(MIDI);
-                    MIDITools.Initialize(true);
-                    Tools.DeleteFile(CurrentSongMIDI);
+                    File.Copy(path + ".png", cover, true);
+                }
+
+                if (File.Exists(cover))
+                {
+                    result.AlbumArtPath = cover;
+
+                    token.ThrowIfCancellationRequested();
+
+                    tools.CreateBlurredArt(cover, blurred);
+
+                    if (File.Exists(blurred))
+                    {
+                        result.BlurredArtPath = blurred;
+                    }
                 }
             }
-
-            Tools.DeleteFile(NextSongArtPNG);
-            Tools.DeleteFile(NextSongArtBlurred);
-            if (File.Exists(PNG))
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
             {
-                NextSongArtPNG = PNG;
-                NextSongArtBlurred = NextSongArtPNG.Replace(".png", "_b.png");
-                Tools.CreateBlurredArt(NextSongArtPNG, NextSongArtBlurred);
+                Debug.WriteLine(
+                    "[PS4] Artwork preparation failed: " +
+                    ex.Message);
             }
 
-            long length;
-            ProcessMogg(scanning, song.Length, "", out length);
-            newSong.Length = length;
+            Debug.WriteLine(
+                "[PS4] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
 
-            if (!scanning)
+            token.ThrowIfCancellationRequested();
+        }
+
+        private static void PreparePS4(
+            PreparedSong result,
+            CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var path = GetPS4BasePath(
+                result.Location,
+                result.Workspace,
+                token);
+
+            token.ThrowIfCancellationRequested();
+
+            var song = ReadPS4Metadata(path);
+
+            Debug.WriteLine(
+                "[PS4] Source and metadata: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            PreparePS4Assets(
+                result,
+                path,
+                song,
+                token,
+                includeArtwork: true);
+        }
+
+        private static byte[] EkPfsFromPasscode(Pkg pkg, string passcode)
+        {
+            if (passcode == null || passcode == "" || passcode == "fake")
+                return pkg.GetEkpfs();
+            else
+                return LibOrbisPkg.Util.Crypto.ComputeKeys(pkg.Header.content_id, passcode, 1);
+        }
+
+        public enum PkgType
+        {
+            Unknown,
+            PS3,
+            PS4
+        }
+
+        public static PkgType GetPkgType(string path)
+        {
+            try
             {
-                return;
+                using (var fs = File.OpenRead(path))
+                using (var reader = new BinaryReader(fs))
+                {
+                    if (fs.Length < 4)
+                        return PkgType.Unknown;
+
+                    switch (reader.ReadUInt32())
+                    {
+                        case 0x474B507F:
+                            return PkgType.PS3;
+
+                        case 0x544E437F:
+                            return PkgType.PS4;
+
+                        default:
+                            return PkgType.Unknown;
+                    }
+                }
             }
-
-            Playlist.Add(newSong);
-            if (isScanning)
+            catch
             {
-                ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
+                return PkgType.Unknown;
             }
         }
 
-        private void loadDTA(string dta, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+        private void LoadPS4Files(
+            string input,
+            bool message = false)
         {
-            if (!ValidateDTAFile(dta, message)) return;
+            if (CancelWorkers)
+                return;
 
-            for (var i = 0; i < Parser.Songs.Count; i++)
+            using (var source = new PreparedSong(
+                new Song { Location = input }))
             {
-                if (CancelWorkers) return;
-                var song = prep ? Parser.Songs[ActiveSong.DTAIndex] : (next ? Parser.Songs[NextSong.DTAIndex] : Parser.Songs[i]);
-
-                string internalName = "";
-                string PNG = "";
-                var EDAT = "";
-                string audioPath = "";
-                string yarg = "";
-
-                if (wii.Checked)
-                {
-                    var index = song.FilePath.LastIndexOf("/", StringComparison.Ordinal) + 1;
-                    song.InternalName = song.FilePath.Substring(index, song.FilePath.Length - index);
-                    internalName = song.InternalName;
-                    PNG = Path.GetDirectoryName(dta) + "\\" + internalName + "\\gen\\" + internalName + "_keep.png_wii";
-                    audioPath = Path.GetDirectoryName(dta).Replace("_meta", "_song") + "\\" + internalName + "\\" + internalName + ".mogg";
-                    NextSongMIDI = Path.GetDirectoryName(audioPath) + "\\" + internalName + ".mid";
-                }
-                else if (pS3.Checked)
-                {
-                    internalName = song.InternalName;
-                    PNG = Path.GetDirectoryName(dta) + "\\" + internalName + "\\gen\\" + internalName + "_keep.png_ps3";
-                    audioPath = Path.GetDirectoryName(dta) + "\\" + internalName + "\\" + internalName + ".mogg";
-                    EDAT = Path.GetDirectoryName(audioPath) + "\\" + internalName + ".mid.edat";
-                    NextSongMIDI = EDAT.Replace(".mid.edat", ".mid");
-                }
-                else //is YARG
-                {
-                    internalName = song.InternalName;
-                    PNG = Path.GetDirectoryName(dta) + "\\" + internalName + "\\gen\\" + internalName + "_keep.png_xbox";
-                    audioPath = Path.GetDirectoryName(dta) + "\\" + internalName + "\\" + internalName + ".mogg";
-                    yarg = audioPath.Replace(".mogg", ".yarg_mogg");
-                    NextSongMIDI = Path.GetDirectoryName(audioPath) + "\\" + internalName + ".mid";
-                    CurrentSongAudioPath = yarg;
-                }
-
-                if (!File.Exists(audioPath) && !File.Exists(yarg))
-                {
-                    if (message)
-                    {
-                        MessageBox.Show("Couldn't locate audio file(s) for song '" + song.Artist + " - " + song.Name + "', can't add to the playlist",
-                            AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-                    if (next || prep) return;
-                    continue;
-                }
-
-                if (File.Exists(yarg))
-                {
-                    if (!nautilus.DecY(yarg, DecryptMode.ToMemory))
-                    {
-                        if (message)
-                        {
-                            MessageBox.Show("Song '" + song.Artist + " - " + song.Name + "' is YARG encrypted and I couldn't decrypt it, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                        if (next || prep) return;
-                        continue;
-                    }
-                }
-                else
-                {
-                    var mData = File.ReadAllBytes(audioPath);
-                    if (!nautilus.DecM(mData, false, true, DecryptMode.ToMemory))
-                    {
-                        if (message)
-                        {
-                            MessageBox.Show("Song '" + song.Artist + " - " + song.Name + "' is encrypted, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                        if (next || prep) return;
-                        continue;
-                    }
-                }
-
-                Song newSong;
-                if (!ValidateNewSong(song, i, string.IsNullOrEmpty(pkgPath) ? dta : pkgPath, scanning, message, out newSong)) continue;
-
-                if (CancelWorkers) return;
                 try
                 {
-                    newSong.BPM = 120;//default in case something fails below
-                    currHOPOThreshold = song.HOPOThreshold;
-                    if (File.Exists(EDAT) && pS3.Checked)
+                    var path = GetPS4BasePath(
+                        input,
+                        source.Workspace,
+                        CancellationToken.None);
+
+                    var song = ReadPS4Metadata(path);
+
+                    if (CancelWorkers)
+                        return;
+
+                    Song newSong;
+
+                    var previousMetadata = ActiveSongData;
+
+                    try
                     {
-                        DecryptPS3EDAT(EDAT, message);
-                    }
-                    if (File.Exists(NextSongMIDI))
-                    {
-                        MIDITools.Initialize(false);
-                        if (MIDITools.ReadMIDIFile(NextSongMIDI, song.HOPOThreshold, false))
+                        if (!ValidateNewSong(
+                            song,
+                            0,
+                            input,
+                            true,
+                            message,
+                            out newSong))
                         {
-                            newSong.BPM = MIDITools.MIDIInfo.AverageBPM;
+                            return;
                         }
                     }
-
-                    if (next || prep) //only do when processing for playback
+                    finally
                     {
-                        Tools.DeleteFile(NextSongArtPNG);
-                        Tools.DeleteFile(NextSongArtBlurred);
-                        if (File.Exists(PNG))
+                        ActiveSongData = previousMetadata;
+                    }
+
+                    using (var prepared = new PreparedSong(newSong))
+                    {
+                        Directory.CreateDirectory(
+                            prepared.Workspace);
+
+                        PreparePS4Assets(
+                            prepared,
+                            path,
+                            song,
+                            CancellationToken.None,
+                            includeArtwork: false);
+
+                        if (CancelWorkers)
+                            return;
+
+                        newSong.BPM = 120;
+
+                        if (File.Exists(prepared.MidiPath))
                         {
-                            NextSongArtPNG = Path.GetDirectoryName(PNG) + "\\" + Path.GetFileNameWithoutExtension(PNG) + ".png";
-                            NextSongArtBlurred = NextSongArtPNG.Replace(".png", "_b.png");
-                            var converted = wii.Checked ? Tools.ConvertWiiImage(PNG, NextSongArtPNG, "png", false) :
-                                Tools.ConvertRBImage(PNG, NextSongArtPNG, "png", false);
-                            if (converted)
+                            var midi = new MIDIStuff();
+
+                            midi.Initialize(true);
+
+                            if (midi.ReadMIDIFile(
+                                prepared.MidiPath,
+                                song.HOPOThreshold,
+                                true,
+                                false))
                             {
-                                Tools.CreateBlurredArt(NextSongArtPNG, NextSongArtBlurred);
+                                newSong.BPM =
+                                    midi.MIDIInfo.AverageBPM;
                             }
                         }
-                    }
 
-                    long length;
-                    ProcessMogg(scanning, song.Length, "", out length);
-                    newSong.Length = length;
+                        if (newSong.Length <= 0)
+                        {
+                            newSong.Length =
+                                GetRockBandAudioLength(
+                                    prepared.AudioData);
+                        }
 
-                    if (!scanning) return;
+                        Playlist.Add(newSong);
 
-                    Playlist.Add(newSong);
-                    if (isScanning)
-                    {
-                        ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
+                        if (isScanning)
+                        {
+                            ShowUpdate(
+                                "Added '" + newSong.Artist +
+                                " - " + newSong.Name + "'");
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
+                    Debug.WriteLine("PS4 scanning: " + ex);
+
                     if (message)
                     {
-                        MessageBox.Show("Error reading that file:\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(
+                            ex.Message,
+                            AppName,
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Exclamation);
                     }
                 }
             }
+        }               
+
+        private static bool HasUltraStarStems(UltraStarSong song)
+        {
+            return File.Exists(song.VocalsFile) &&
+                   File.Exists(song.InstrumentalFile);
         }
 
-        private bool ValidateINIFile(string file, bool message)
+        private static SongData CreateUltraStarMetadata(
+            UltraStarSong usSong, int length)
         {
-            if (Parser.ReadINIFile(file)) return true;
+            var song = new SongData();
+            song.Initialize();
 
-            if (message)
-            {
-                MessageBox.Show("Something went wrong reading that INI file, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            return false;
-        }
+            song.Name = usSong.Title;
+            song.Artist = usSong.Artist;
+            song.ChartAuthor = usSong.Charter;
+            song.Album = usSong.Album;
+            song.YearReleased = usSong.Year;
+            song.Genre = usSong.Genre;
+            song.Length = length;
 
-        private void loadINI(string input, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+            song.Multitrack = HasUltraStarStems(usSong);
+
+            song.FilePath = song.Multitrack
+                ? usSong.InstrumentalFile
+                : usSong.AudioFile;
+
+            song.VideoStartTime =
+                (int)Math.Round(-usSong.VideoGap * 1000.0);
+
+            return song;
+        }   
+
+        private void LoadCON(string con, bool message = false)
         {
-            var INI = "";
-            if (Path.GetExtension(input) == ".yargsong")
+            if (string.IsNullOrWhiteSpace(con) ||
+                !File.Exists(con))
             {
-                INI = DecryptExtractYARG(input, message, scanning, next, prep);
-            }
-            else if (Path.GetExtension(input) == ".sng")
-            {
-                var outFolder = Application.StartupPath + "\\temp";
-                if (Directory.Exists(outFolder))
-                {
-                    Tools.DeleteFolder(outFolder, true);
-                }
-                Directory.CreateDirectory(outFolder);
-                if (!Tools.ExtractSNG(input, outFolder))
-                {
-                    MessageBox.Show("Failed to process SNG file '" + Path.GetFileName(input) + "', can't play it", "Failure", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
-                }
-                var INIs = Directory.GetFiles(outFolder, "song.ini", SearchOption.TopDirectoryOnly);
-                if (INIs.Count() == 0)
-                {
-                    MessageBox.Show("No song.ini file found, can't play that SNG file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
-                }
-                INI = INIs[0];
-            }
-            else if (Path.GetExtension(input) == ".fnf" || Path.GetExtension(input) == ".ini")
-            {
-                INI = input;
-            }
-            if (!ValidateINIFile(INI, message)) return;
-
-            if (CancelWorkers) return;
-            var song = Parser.Songs[0];
-
-            NextSongArtPNG = Path.GetDirectoryName(INI) + "\\album.png";
-            NextSongArtJPG = Path.GetDirectoryName(INI) + "\\album.jpg";
-            NextSongArtBlurred = Path.GetDirectoryName(INI) + "\\album_blurred.png";
-            var notesMIDI = Path.GetDirectoryName(INI) + "\\notes.mid";
-            var nameMIDI = Path.GetDirectoryName(INI) + "\\" + song.ShortName + ".mid";
-            var notesChart = Path.GetDirectoryName(INI) + "\\notes.chart";
-            if (File.Exists(notesChart) && !File.Exists(notesMIDI))
-            {
-                notesMIDI = notesChart;
-            }
-
-            if (File.Exists(notesMIDI))
-            {
-                NextSongMIDI = notesMIDI;
-            }
-            else if (File.Exists(nameMIDI))
-            {
-                NextSongMIDI = nameMIDI; //this is primarily for Fortnite Festival songs
-            }
-            else
-            {
-                if (message)
-                {
-                    MessageBox.Show("Couldn't find the MIDI file for song '" + song.Artist + " - " + song.Name + "', can't add to the playlist",
-                        AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
                 return;
             }
 
-            oggFiles = Directory.GetFiles(Path.GetDirectoryName(INI), "*.ogg", SearchOption.TopDirectoryOnly);
-            opusFiles = Directory.GetFiles(Path.GetDirectoryName(INI), "*.opus", SearchOption.TopDirectoryOnly);
-            m4aFiles = Directory.GetFiles(Path.GetDirectoryName(INI), "*.m4a", SearchOption.TopDirectoryOnly);
+            var parser = new DTAParser();
 
-            if (!oggFiles.Any() && !opusFiles.Any() && !m4aFiles.Any())
-            {
-                if (message)
-                {
-                    MessageBox.Show("Couldn't find audio files for song '" + song.Artist + " - " + song.Name + "', can't add to the playlist",
-                        AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                return;
-            }
-            var audio = opusFiles.Any() ? opusFiles.Aggregate("", (current, opus) => current + " " + Path.GetFileName(opus)) : oggFiles.Aggregate("", (current, ogg) => current + " " + Path.GetFileName(ogg));
-            if (m4aFiles.Any())
-            {
-                foreach (var m4a in m4aFiles)
-                {
-                    if (Path.GetFileName(m4a) != "preview.m4a")
-                    {
-                        audio = m4a;
-                        break;
-                    }
-                }
-            }
+            STFSPackage package = null;
 
-            Song newSong;
-            if (!ValidateNewSong(song, 0, string.IsNullOrEmpty(sngPath) ? INI : sngPath, scanning, message, out newSong)) return;
-            newSong.Location = input;//for .yargsong files
-
-            if (CancelWorkers) return;
             try
             {
-                newSong.BPM = 120;//default in case something fails below
-                if (File.Exists(NextSongMIDI))
+                package = new STFSPackage(con);
+
+                if (!package.ParseSuccess ||
+                    !parser.ExtractDTA(package, false) ||
+                    parser.Songs == null ||
+                    parser.Songs.Count == 0)
                 {
-                    MIDITools.Initialize(false);
-                    if (MIDITools.ReadMIDIFile(NextSongMIDI, song.HOPOThreshold, false))
-                    {
-                        newSong.BPM = MIDITools.MIDIInfo.AverageBPM;
-                    }
+                    throw new InvalidDataException(
+                        "Unable to read Xbox 360 package.");
                 }
 
-                if (next || prep) //only do when processing for playback
+                if (parser.Songs.Count > 1)
                 {
-                    if (File.Exists(NextSongArtPNG) || File.Exists(NextSongArtJPG))
-                    {
-                        Tools.CreateBlurredArt(File.Exists(NextSongArtPNG) ? NextSongArtPNG : NextSongArtJPG, NextSongArtBlurred);
-                    }
+                    isScanning = true;
+                    UpdateNotifyTray();
                 }
 
-                newSong.Length = song.Length;
-                if (newSong.Length <= 0)
+                if (isScanning)
+                    message = false;
+
+                for (int i = 0; i < parser.Songs.Count; i++)
                 {
-                    if (opusFiles.Any())
+                    if (CancelWorkers)
+                        return;
+
+                    var song = parser.Songs[i];
+
+                    if (string.IsNullOrEmpty(song.Artist) &&
+                        string.Equals(song.Source, "beatles",
+                            StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var opus in opusFiles)
+                        song.Artist = "The Beatles";
+                    }
+
+                    Song newSong;
+
+                    var previousMetadata = ActiveSongData;
+
+                    try
+                    {
+                        if (!ValidateNewSong(
+                            song, i, con, true, message, out newSong))
                         {
-                            long length;
-                            ProcessMogg(true, 0, opus, out length);
-                            if (length > newSong.Length)
+                            continue;
+                        }
+                    }
+                    finally
+                    {
+                        ActiveSongData = previousMetadata;
+                    }
+
+                    try
+                    {
+                        using (var prepared = new PreparedSong(newSong))
+                        {
+                            Directory.CreateDirectory(
+                                prepared.Workspace);
+
+                            PrepareCONAssets(
+                                prepared,
+                                package,
+                                song,
+                                CancellationToken.None,
+                                includeArtwork: false);
+
+                            if (CancelWorkers)
+                                return;
+
+                            newSong.BPM = 120;
+
+                            if (File.Exists(prepared.MidiPath))
                             {
-                                newSong.Length = length;
+                                var midi = new MIDIStuff();
+                                midi.Initialize(true);
+
+                                if (midi.ReadMIDIFile(
+                                    prepared.MidiPath,
+                                    song.HOPOThreshold,
+                                    true,
+                                    false))
+                                {
+                                    newSong.BPM =
+                                        midi.MIDIInfo.AverageBPM;
+                                }
+                            }
+
+                            if (newSong.Length <= 0)
+                            {
+                                newSong.Length = GetRockBandAudioLength(
+                                    prepared.AudioData);
+                            }
+
+                            Playlist.Add(newSong);
+
+                            if (isScanning)
+                            {
+                                ShowUpdate(
+                                    "Added '" + newSong.Artist +
+                                    " - " + newSong.Name + "'");
                             }
                         }
                     }
-                    foreach (var ogg in oggFiles)
+                    catch (Exception ex)
                     {
-                        nautilus.NextSongOggData = File.ReadAllBytes(ogg);
-                        long length;
-                        ProcessMogg(true, 0, "", out length);
-                        if (length > newSong.Length)
+                        Debug.WriteLine(
+                            "CON scanning failed: " + ex);
+
+                        if (message)
                         {
-                            newSong.Length = length;
+                            MessageBox.Show(
+                                ex.Message,
+                                AppName,
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Error);
                         }
                     }
-                }
-
-                if (!scanning)
-                {
-                    if (m4aFiles.Any())
-                    {
-                        PrepareFortniteM4A();
-                    }
-                    return;
-                }
-
-                Playlist.Add(newSong);
-                if (isScanning)
-                {
-                    ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
                 }
             }
             catch (Exception ex)
             {
+                Debug.WriteLine("LoadCON: " + ex);
+
                 if (message)
                 {
-                    MessageBox.Show("Error reading that file:\n" + ex.Message + "\n" + ex.StackTrace, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(
+                        ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
                 }
+            }
+            finally
+            {
+                package?.CloseIO();
             }
         }
 
-        private void PrepareFortniteM4A()
+        private void ScanRockBandFolder(
+            string input,
+            bool message = false,
+            bool wiiFormat = false)
         {
-            StopPlayback();
-            var audio = "";
-            activeM4AFile = "";
-            foreach (var m4a in m4aFiles)
-            {
-                if (Path.GetFileName(m4a) != "preview.m4a")
-                {
-                    audio = m4a;
-                    break;
-                }
-            }
-            Task.Run(() =>
-            {
-                Bass.BASS_ChannelFree(BassStream);
-                BassStream = fnfParser.m4aToBassStream(audio, 10);
-
-                if (BassStream == 0)
-                {
-                    MessageBox.Show("File '" + audio + "' is not a valid input file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    Bass.BASS_ChannelFree(BassStream);
-                    return;
-                }
-
-                var tempFile = Path.GetTempFileName();
-
-                //this next bit is an ugly hack but temporary until Ian @ BASS implements a better solution
-                //writes the raw opus data to a temporary wav file (fastest encoder) and then reads it back in the StartPlayback function
-                BassEnc.BASS_Encode_Start(BassStream, tempFile, BASSEncode.BASS_ENCODE_PCM | BASSEncode.BASS_ENCODE_AUTOFREE, null, IntPtr.Zero);
-                while (true)
-                {
-                    var buffer = new byte[20000];
-                    var c = Bass.BASS_ChannelGetData(BassStream, buffer, buffer.Length);
-                    if (c <= 0) break;
-                }
-                Bass.BASS_ChannelFree(BassStream);
-
-                BassStream = Bass.BASS_StreamCreateFile(tempFile, 0L, 0L, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-                if (BassStream == 0)
-                {
-                    MessageBox.Show("That is not a valid .m4a input file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    File.Delete(tempFile);
-                    Bass.BASS_ChannelFree(BassStream);
-                    return;
-                }
-
-                activeM4AFile = tempFile;
-            }).Wait(); // Blocks until it's done
-        }
-
-        private void ProcessMogg(bool scanning, long in_length, string file, out long Length)
-        {
-            Length = in_length;
-            if (scanning && in_length == 0)
+            using (var source = new PreparedSong(
+                new Song { Location = input }))
             {
                 try
                 {
-                    var stream = 0;
-                    if (opusFiles.Any())
-                    {
-                        stream = BassOpus.BASS_OPUS_StreamCreateFile(file, 0, File.ReadAllBytes(file).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-                    }
-                    else
-                    {
-                        stream = Bass.BASS_StreamCreateFile(nautilus.GetOggStreamIntPtr(true), 0L, nautilus.NextSongOggData.Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-                    }
-                    var len = Bass.BASS_ChannelGetLength(stream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                    Length = (int)(totaltime * 1000);
-                    if (!opusFiles.Any())
-                    {
-                        nautilus.ReleaseStreamHandle(true);
-                    }
-                }
-                catch { }
-            }
-        }
+                    var dta = wiiFormat
+                        ? input
+                        : GetPS3DTAPath(
+                            input,
+                            source.Workspace,
+                            CancellationToken.None);
 
-        private void loadCON(string con, bool message = false, bool scanning = true, bool next = false, bool prep = false)
-        {
-            if (!ValidateDTAFile(con, message)) return;
+                    var parser = new DTAParser();
 
-            if (message && isScanning)
-            {
-                message = false;
-            }
-            var xPackage = new STFSPackage(con);
-            if (!xPackage.ParseSuccess)
-            {
-                if (message)
-                {
-                    MessageBox.Show("There was an error parsing that " + (Parser.Songs.Count > 1 ? "pack" : "song"), AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                return;
-            }
-
-            for (var i = 0; i < Parser.Songs.Count; i++)
-            {
-                if (CancelWorkers) return;
-                var song = prep ? Parser.Songs[ActiveSong.DTAIndex] : (next ? Parser.Songs[NextSong.DTAIndex] : Parser.Songs[i]);
-
-                Song newsong;
-                if (!ValidateNewSong(song, i, con, scanning, message, out newsong)) continue;
-                if (ActiveSongData == null || prep)
-                {
-                    ActiveSongData = song;
-                }
-
-                if (CancelWorkers) return;
-                var internalname = song.InternalName;
-                try
-                {
-                    var xFile = xPackage.GetFile("songs/" + internalname + "/" + internalname + ".mogg");
-                    if (xFile == null)
+                    if (!parser.ReadDTA(File.ReadAllBytes(dta)))
                     {
-                        xPackage.CloseIO();
-                        return;
-                    }
-                    var mData = xFile.Extract();
-                    if (mData == null || mData.Length == 0)
-                    {
-                        xPackage.CloseIO();
-                        return;
+                        throw new InvalidDataException(
+                            "Unable to read songs.dta.");
                     }
 
-                    Tools.DeleteFile(NextSongMIDI);
-                    newsong.BPM = 120;//default in case something fails below
-                    currHOPOThreshold = song.HOPOThreshold;
-                    xFile = xPackage.GetFile("songs/" + internalname + "/" + internalname + ".mid");
-
-                    if (xFile != null)
+                    if (parser.Songs.Count > 1)
                     {
-                        if (xFile.ExtractToFile(NextSongMIDI))
+                        isScanning = true;
+                        UpdateNotifyTray();
+                    }
+
+                    if (isScanning)
+                        message = false;
+
+                    for (int i = 0; i < parser.Songs.Count; i++)
+                    {
+                        if (CancelWorkers)
+                            return;
+
+                        var song = parser.Songs[i];
+                        if (wiiFormat)
                         {
-                            MIDITools.Initialize(false);
-                            if (MIDITools.ReadMIDIFile(NextSongMIDI, song.HOPOThreshold, true))
+                            NormalizeWiiSongMetadata(song);
+                        }
+
+                        if (string.IsNullOrEmpty(song.Artist) &&
+                            string.Equals(song.Source, "beatles",
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            song.Artist = "The Beatles";
+                        }
+
+                        Song newSong;
+
+                        var previousMetadata = ActiveSongData;
+
+                        try
+                        {
+                            if (!ValidateNewSong(
+                                song, i, input, true,
+                                message, out newSong))
                             {
-                                newsong.BPM = MIDITools.MIDIInfo.AverageBPM;
+                                continue;
                             }
                         }
-                    }
-
-                    if (next || prep) //only do when processing for playback
-                    {
-                        Tools.DeleteFile(NextSongArtPNG);
-                        Tools.DeleteFile(NextSongArtBlurred);
-                        xFile = xPackage.GetFile("songs/" + internalname + "/gen/" + internalname + "_keep.png_xbox");
-
-                        if (xFile != null)
+                        finally
                         {
-                            var art = Path.GetTempPath() + "next.png_xbox";
-                            Tools.DeleteFile(art);
+                            ActiveSongData = previousMetadata;
+                        }
 
-                            if (xFile.ExtractToFile(art))
+                        try
+                        {
+                            using (var prepared =
+                                new PreparedSong(newSong))
                             {
-                                var converted = Tools.ConvertRBImage(art, NextSongArtPNG, "png", true);
-                                if (converted)
+                                Directory.CreateDirectory(
+                                    prepared.Workspace);
+
+                                PrepareRockBandFolderAssets(
+                                    prepared,
+                                    dta,
+                                    song,
+                                    CancellationToken.None,
+                                    includeArtwork: false,
+                                    wiiFormat: wiiFormat);
+
+                                if (CancelWorkers)
+                                    return;
+
+                                newSong.BPM = 120;
+
+                                if (File.Exists(prepared.MidiPath))
                                 {
-                                    Tools.CreateBlurredArt(NextSongArtPNG, NextSongArtBlurred);
+                                    var midi = new MIDIStuff();
+
+                                    midi.Initialize(true);
+
+                                    if (midi.ReadMIDIFile(
+                                        prepared.MidiPath,
+                                        song.HOPOThreshold,
+                                        true, false))
+                                    {
+                                        newSong.BPM =
+                                            midi.MIDIInfo.AverageBPM;
+                                    }
+                                }
+
+                                if (newSong.Length <= 0)
+                                {
+                                    newSong.Length =
+                                        GetRockBandAudioLength(
+                                            prepared.AudioData);
+                                }
+
+                                Playlist.Add(newSong);
+
+                                if (isScanning)
+                                {
+                                    ShowUpdate(
+                                        "Added '" + newSong.Artist +
+                                        " - " + newSong.Name + "'");
                                 }
                             }
                         }
-                    }
-
-                    if (CancelWorkers) return;
-                    if (!nautilus.DecM(mData, false, true, DecryptMode.ToMemory))
-                    {
-                        if (message && Parser.Songs.Count == 1)
+                        catch (Exception ex)
                         {
-                            MessageBox.Show("Song '" + song.Artist + " - " + song.Name + "' is encrypted, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            Debug.WriteLine(
+                                "Song scanning: " + ex);
+
+                            if (message)
+                            {
+                                MessageBox.Show(
+                                    ex.Message, AppName,
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Exclamation);
+                            }
                         }
-                        xPackage.CloseIO();
-                        return;
-                    }
-
-                    long length;
-                    ProcessMogg(scanning, song.Length, "", out length);
-                    newsong.Length = length;
-
-                    if (!scanning)
-                    {
-                        xPackage.CloseIO();
-                        return;
-                    }
-
-                    Playlist.Add(newsong);
-                    if (isScanning)
-                    {
-                        ShowUpdate("Added '" + newsong.Artist + " - " + newsong.Name + "'");
                     }
                 }
                 catch (Exception ex)
                 {
+                    Debug.WriteLine("Scanning: " + ex);
+
                     if (message)
                     {
-                        MessageBox.Show("Error reading that file:\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(
+                            ex.Message, AppName,
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Exclamation);
                     }
-                }
-            }
-            try
-            {
-                xPackage.CloseIO();
-            }
-            catch
-            { }
-        }
-
-        private void DecryptPS3EDAT(string edat, bool message)
-        {
-            if (!File.Exists(edat)) return;
-            Tools.DeleteFile(NextSongMIDI);
-            Tools.DecryptEdat(edat, NextSongMIDI, currentKLIC);
-
-            if (!File.Exists(NextSongMIDI))
-            {
-                if (message)
-                {
-                    MessageBox.Show("Failed to decrypt that song's EDAT file to a usable MIDI", AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 }
             }
         }
 
-        private void batchSongLoader_DoWork(object sender, DoWorkEventArgs e)
+        private static long GetRockBandAudioLength(byte[] audio)
         {
+            if (audio == null || audio.Length == 0)
+                return 0;
+
+            GCHandle handle = default(GCHandle);
+            int stream = 0;
 
             try
             {
-                if (xbox360.Checked)
+                handle = GCHandle.Alloc(
+                    audio, GCHandleType.Pinned);
+
+                stream = Bass.BASS_StreamCreateFile(
+                    handle.AddrOfPinnedObject(),
+                    0L,
+                    audio.Length,
+                    BASSFlag.BASS_STREAM_DECODE |
+                    BASSFlag.BASS_SAMPLE_FLOAT);
+
+                if (stream == 0)
+                    return 0;
+
+                long length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length <= 0)
+                    return 0;
+
+                return (long)Math.Round(
+                    Bass.BASS_ChannelBytes2Seconds(
+                        stream, length) * 1000.0);
+            }
+            finally
+            {
+                if (stream != 0)
                 {
-                    loadCON(SongsToAdd[0], !isScanning);
+                    Bass.BASS_StreamFree(stream);
                 }
-                else if (yarg.Checked)
+
+                if (handle.IsAllocated)
                 {
-                    if (Path.GetExtension(SongsToAdd[0]) == ".yargsong")
+                    handle.Free();
+                }
+            }
+        }        
+
+        private static string GetRapPath(string edatPath, string rapFolder)
+        {
+            using (FileStream fs = File.OpenRead(edatPath))
+            {
+                NPD npd = NPD.ReadNew(fs);
+
+                if (npd.Magic != 0x4E504400)
+                    return null;
+
+                string contentId = npd.ContentID.TrimEnd('\0').Trim();
+
+                string rapPath = Path.Combine(
+                    rapFolder,
+                    contentId + ".rap");
+
+                return File.Exists(rapPath) ? rapPath : null;
+            }
+        }
+
+        private static string GetEDATContentID(string edat)
+        {
+            using (FileStream fs = File.OpenRead(edat))
+            {
+                NPD npd = NPD.ReadNew(fs);
+
+                if (npd.Magic != 0x4E504400)
+                    return null;
+
+                return npd.ContentID.TrimEnd('\0').Trim();
+            }
+        }
+
+        private static string GetShortContentID(string contentID)
+        {
+            if (string.IsNullOrWhiteSpace(contentID))
+                return null;
+
+            return contentID.Substring(contentID.LastIndexOf('-') + 1)
+                .TrimEnd('\0').Trim();
+        }
+
+        private static string GetPS3DTAPath(
+            string input,
+            string workspace,
+            CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+
+            if (!string.Equals(
+                Path.GetExtension(input), ".pkg",
+                StringComparison.OrdinalIgnoreCase))
+            {
+                if (!File.Exists(input))
+                {
+                    throw new FileNotFoundException(
+                        "Could not locate songs.dta.", input);
+                }
+
+                return input;
+            }
+
+            if (GetPkgType(input) != PkgType.PS3)
+            {
+                throw new InvalidDataException(
+                    "Not a valid PS3 package.");
+            }
+
+            var timer = Stopwatch.StartNew();
+
+            var tools = new NemoTools();
+
+            var extracted = Path.Combine(workspace, "pkg");
+
+            if (!tools.ExtractPS3PKG(
+                input, extracted, false, token))
+            {
+                throw new InvalidDataException(
+                    "Unable to extract PS3 package.");
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            var dta = Directory.GetFiles(
+                extracted,
+                "songs.dta",
+                SearchOption.AllDirectories)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+
+            if (dta == null)
+            {
+                throw new FileNotFoundException(
+                    "No songs.dta found inside PS3 package.");
+            }
+
+            Debug.WriteLine(
+                "[PS3] PKG extraction: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            return dta;
+        }
+
+        private static bool IsStandardMidiFile(string path)
+        {
+            if (!File.Exists(path))
+                return false;
+
+            using (var stream = File.OpenRead(path))
+            {
+                return stream.Length >= 14 &&
+                       stream.ReadByte() == 0x4D &&
+                       stream.ReadByte() == 0x54 &&
+                       stream.ReadByte() == 0x68 &&
+                       stream.ReadByte() == 0x64;
+            }
+        }
+
+        private static bool PreparePS3Midi(
+            string edat,
+            string output,
+            CancellationToken token)
+        {
+            if (!File.Exists(edat))
+                return false;
+
+            var tools = new NemoTools();
+
+            var rap = GetRapPath(
+                edat,
+                Path.Combine(Application.StartupPath, "bin", "raps"));
+
+            token.ThrowIfCancellationRequested();
+
+            if (!string.IsNullOrEmpty(rap))
+            {
+                tools.DecryptRetailEdat(
+                    edat, output, rap, false);
+            }
+            else
+            {
+                var contentId = GetEDATContentID(edat);
+                var shortId = GetShortContentID(contentId);
+
+                var klic = tools.GetKLIC(shortId);
+
+                tools.DecryptCustomEdat(
+                    edat, output, klic, false);
+
+                if (!IsStandardMidiFile(output))
+                {
+                    if (File.Exists(output))
+                        File.Delete(output);
+
+                    token.ThrowIfCancellationRequested();
+
+                    tools.DecryptCustomEdat(
+                        edat, output, "", false);
+                }
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            return IsStandardMidiFile(output);
+        }
+
+        private static void PrepareRockBandFolderAssets(
+        PreparedSong result,
+        string dta,
+        SongData song,
+        CancellationToken token,
+        bool includeArtwork,
+        bool wiiFormat = false)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var tools = new NemoTools();
+            var audio = new nTools();
+
+            var label = wiiFormat ? "[WII] " : "[PS3] ";
+
+            result.Metadata = song;
+
+            var name = song.InternalName;
+
+            if (string.IsNullOrWhiteSpace(name) ||
+                name == "." ||
+                name == ".." ||
+                name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0)
+            {
+                throw new InvalidDataException(
+                    "Invalid internal song name.");
+            }
+
+            var metadataRoot = Path.GetDirectoryName(dta);
+
+            var audioRoot = wiiFormat
+                ? Regex.Replace(
+                    metadataRoot,
+                    @"_meta(?=[\\/]|$)",
+                    "_song",
+                    RegexOptions.IgnoreCase)
+                : metadataRoot;
+
+            var folder = Path.Combine(audioRoot, name);
+            var basePath = Path.Combine(folder, name);
+
+            var moggPath = basePath + ".mogg";
+            var midiPath = basePath + ".mid";
+            var edatPath = basePath + ".mid.edat";
+
+            var artPath = Path.Combine(
+                metadataRoot,
+                name,
+                "gen",
+                name + (wiiFormat
+                    ? "_keep.png_wii"
+                    : "_keep.png_ps3"));
+
+            token.ThrowIfCancellationRequested();
+
+            // Audio
+            if (!File.Exists(moggPath))
+            {
+                throw new FileNotFoundException(
+                    "Unable to locate MOGG.", moggPath);
+            }
+
+            var mogg = File.ReadAllBytes(moggPath);
+
+            Debug.WriteLine(
+                label + "MOGG reading: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            timer.Restart();
+
+            if (!audio.DecM(
+                mogg, false, true, DecryptMode.ToMemory) ||
+                audio.NextSongOggData == null ||
+                audio.NextSongOggData.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to process song audio.");
+            }
+
+            result.AudioData = audio.NextSongOggData;
+            audio.NextSongOggData = null;
+
+            Debug.WriteLine(
+                label + "Audio processing: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI
+            timer.Restart();
+
+            var outputMidi = Path.Combine(
+                result.Workspace, "notes.mid");
+
+            // EDAT decryption is only needed for PS3.
+            if (!wiiFormat && File.Exists(edatPath))
+            {
+                if (PreparePS3Midi(edatPath, outputMidi, token))
+                {
+                    result.MidiPath = outputMidi;
+                }
+            }
+
+            if (string.IsNullOrEmpty(result.MidiPath) &&
+                IsStandardMidiFile(midiPath))
+            {
+                File.Copy(midiPath, outputMidi, true);
+
+                result.MidiPath = outputMidi;
+            }
+
+            Debug.WriteLine(
+                label + "MIDI preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            if (!includeArtwork)
+                return;
+
+            // Artwork
+            timer.Restart();
+
+            try
+            {
+                if (File.Exists(artPath))
+                {
+                    var cover = Path.Combine(
+                        result.Workspace, "cover.png");
+
+                    var blurred = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    bool converted;
+
+                    if (wiiFormat)
                     {
-                        pkgPath = "";
-                        sngPath = SongsToAdd[0];
-                        loadINI(SongsToAdd[0], !isScanning);
-                    }
-                    else if (Path.GetExtension(SongsToAdd[0]) == ".sng")
-                    {
-                        sngPath = SongsToAdd[0];
-                        loadSNG(SongsToAdd[0], !isScanning);
-                    }
-                    else if (Path.GetFileName(SongsToAdd[0]) == "songs.dta")
-                    {
-                        pkgPath = "";
-                        sngPath = "";
-                        loadDTA(SongsToAdd[0], !isScanning);
+                        // ConvertWiiImage generates intermediate files
+                        // beside its input. Give it a private copy.
+                        var localArt = Path.Combine(
+                            result.Workspace, "cover.png_wii");
+
+                        File.Copy(artPath, localArt, true);
+
+                        converted = tools.ConvertWiiImage(
+                            localArt, cover, "png", true, false);
                     }
                     else
                     {
-                        sngPath = "";
-                        loadINI(SongsToAdd[0], !isScanning);
+                        converted = tools.ConvertRBImage(
+                            artPath, cover, "png", false);
                     }
-                }
-                else if (rb4PS4.Checked)
-                {
-                    pkgPath = "";
-                    sngPath = "";
-                    loadPS4Files(SongsToAdd[0], !isScanning);
-                }
-                else if (rockSmith.Checked)
-                {
-                    loadPSARC(SongsToAdd[0], !isScanning);
-                }
-                else if (guitarHero.Checked)
-                {
-                    ghwtPath = SongsToAdd[0];
-                    loadGHWT(SongsToAdd[0], !isScanning);
-                }
-                else if (fortNite.Checked)
-                {
-                    loadINI(SongsToAdd[0], !isScanning);
-                }
-                else if (powerGig.Checked)
-                {
-                    ExtractXMA(SongsToAdd[0], !isScanning);
-                }
-                else if (bandFuse.Checked)
-                {
-                    BandFusePath = SongsToAdd[0];
-                    ExtractBandFuse(SongsToAdd[0], !isScanning);
-                }
-                else
-                {
-                    if (pS3.Checked && Path.GetExtension(SongsToAdd[0]) == ".pkg")
+
+                    if (converted && File.Exists(cover))
                     {
-                        pkgPath = SongsToAdd[0];
-                        loadPKG(SongsToAdd[0], !isScanning);
-                    }
-                    else
-                    {
-                        pkgPath = "";
-                        ActiveSong.yargPath = "";
-                        loadDTA(SongsToAdd[0], !isScanning);
+                        result.AlbumArtPath = cover;
+
+                        token.ThrowIfCancellationRequested();
+
+                        tools.CreateBlurredArt(cover, blurred);
+
+                        if (File.Exists(blurred))
+                        {
+                            result.BlurredArtPath = blurred;
+                        }
                     }
                 }
             }
-            catch
-            { }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    label + "Artwork preparation failed: " +
+                    ex.Message);
+            }
+
+            Debug.WriteLine(
+                label + "Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private static void PreparePS3(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            PrepareRockBandFolderSong(result, token, false);
+        }
+
+        private static void PrepareWii(
+            PreparedSong result,
+            CancellationToken token)
+        {
+            PrepareRockBandFolderSong(result, token, true);
+        }
+
+        private static void PrepareRockBandFolderSong(
+            PreparedSong result,
+            CancellationToken token,
+            bool wiiFormat)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var label = wiiFormat ? "[WII] " : "[PS3] ";
+
+            token.ThrowIfCancellationRequested();
+
+            var dta = wiiFormat
+                ? result.Location
+                : GetPS3DTAPath(
+                    result.Location,
+                    result.Workspace,
+                    token);
+
+            var parser = new DTAParser();
+
+            if (!parser.ReadDTA(File.ReadAllBytes(dta)) ||
+                parser.Songs == null ||
+                result.DTAIndex < 0 ||
+                result.DTAIndex >= parser.Songs.Count)
+            {
+                throw new InvalidDataException(
+                    "Unable to read song metadata.");
+            }
+
+            var song = parser.Songs[result.DTAIndex];
+
+            if (wiiFormat)
+            {
+                NormalizeWiiSongMetadata(song);
+            }
+
+            if (!string.IsNullOrEmpty(result.Entry.InternalName) &&
+                !string.Equals(
+                    song.InternalName,
+                    result.Entry.InternalName,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    "The song index does not match the playlist entry.");
+            }
+
+            if (string.IsNullOrEmpty(song.Artist) &&
+                string.Equals(song.Source, "beatles",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                song.Artist = "The Beatles";
+            }
+
+            Debug.WriteLine(
+                label + "Source and DTA: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            PrepareRockBandFolderAssets(
+                result,
+                dta,
+                song,
+                token,
+                includeArtwork: true,
+                wiiFormat: wiiFormat);
+        }
+
+        private void batchSongLoader_DoWork(
+    object sender, DoWorkEventArgs e)
+        {
+            if (SongsToAdd.Count == 0)
+                return;
+
+            var input = SongsToAdd[0];
+
+            try
+            {
+                ScanSong(input, !isScanning);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "[SCAN] Failed: " + input + "\n" + ex);
+            }
             finally
             {
                 SongsToAdd.RemoveAt(0);
             }
         }
 
-        private void ExtractBandFuse(string file, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+        private bool LoadUltraStar(
+    string txt, bool message = false)
         {
-            var temp = Application.StartupPath + "\\temp\\";
-            Tools.DeleteFolder(temp, true);//clean up before starting with new song
-            Directory.CreateDirectory(temp);
+            if (!UltraStarConverter.IsUltraStarFile(txt))
+                return false;
 
-            var songFuse = Application.StartupPath + "\\bin\\songfuse.exe";
-            if (!File.Exists(songFuse))
-            {
-                MessageBox.Show("Could not find songfuse.exe in the \\bin\\ folder, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
+            var usSong = UltraStarConverter.ReadSong(txt);
 
-            var package = new STFSPackage(file);
-            if (package.Header.TitleID != (uint)1296435155)
-            {
-                package.CloseIO();
-                if (message)
-                {
-                    MessageBox.Show("This is the right kind of file but it has an invalid game ID, this is not a match for BandFuse, skipping this file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
-                }
-            }
+            if (usSong == null)
+                return false;
 
-            var header = package.Header.Description;
-            var index = header.IndexOf(" - ");
+            var audio = HasUltraStarStems(usSong)
+                ? usSong.InstrumentalFile
+                : usSong.AudioFile;
 
-            SongData song = new SongData();
-            song.Initialize();
-            song.Name = header.Substring(0, index).Trim();
-            song.Artist = header.Substring(index + 3, header.Length - (index + 3)).Trim();
-            song.ChartAuthor = "BandFuse";
-            Parser.Songs = new List<SongData> { song };
+            if (!File.Exists(audio))
+                return false;
+
+            var length = GetUltraStarAudioLength(audio);
+
+            if (length <= 0)
+                return false;
+
+            var song = CreateUltraStarMetadata(usSong, length);
 
             Song newSong;
-            if (!ValidateNewSong(song, 0, file, scanning, message, out newSong)) return;
 
-            if (scanning)
-            {
-                package.CloseIO();
+            var previousSongData = ActiveSongData;
 
-                Playlist.Add(newSong);
-                if (isScanning)
-                {
-                    ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
-                }
-
-                return;
-            }
-
-            if (!package.ExtractPayload(temp, true, false))
-            {
-                MessageBox.Show("Failed to extract file contents, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                package.CloseIO();
-                return;
-            }
-            package.CloseIO();
-
-            if (CancelWorkers) return;
-            var art = temp + "album.png";
-            var album_art = "";
-            var xpr = Directory.GetFiles(temp, "*.xpr", SearchOption.AllDirectories);
-            if (xpr.Count() > 0)
-            {
-                if (!Tools.ConvertBandFuse("texture", xpr[0], art))
-                {
-                    MessageBox.Show("Failed to convert album art texture", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                }
-                else
-                {
-                    album_art = art;
-                }
-            }
-
-            NextSongArtPNG = album_art;
-            NextSongMIDI = "";
-            if (next || prep) //only do when processing for playback
-            {
-                Tools.DeleteFile(NextSongArtBlurred);
-                if (File.Exists(NextSongArtPNG))
-                {
-                    Tools.CreateBlurredArt(NextSongArtPNG, NextSongArtBlurred);
-                }
-            }
-
-            cltFiles = Directory.GetFiles(temp, "*.clt", SearchOption.AllDirectories);
-            if (!cltFiles.Any())
-            {
-                MessageBox.Show("No audio files found to decrypt, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-
-            var didBacking = false;
-            var didBass = false;
-            var didDrums = false;
-            var didGuitar1 = false;
-            var didGuitar2 = false;
-            var didVocals = false;
-
-            if (CancelWorkers) return;
-            foreach (var clt in cltFiles)
-            {
-                if (clt.EndsWith("\\back\\audio.clt") && !didBacking)
-                {
-                    Tools.ConvertBandFuse("audio", clt, temp + "backing.wav");
-                    didBacking = true;
-                }
-                else if (clt.EndsWith("\\bass\\audio.clt") && !didBass)
-                {
-                    Tools.ConvertBandFuse("audio", clt, temp + "bass.wav");
-                    didBass = true;
-                }
-                else if (clt.EndsWith("\\drums\\audio.clt") && !didDrums)
-                {
-                    Tools.ConvertBandFuse("audio", clt, temp + "drums.wav");
-                    didDrums = true;
-                }
-                else if (clt.EndsWith("\\gtr1\\audio.clt") && !didGuitar1)
-                {
-                    Tools.ConvertBandFuse("audio", clt, temp + "guitar_1.wav");
-                    didGuitar1 = true;
-                }
-                else if (clt.EndsWith("\\gtr2\\audio.clt") && !didGuitar2)
-                {
-                    Tools.ConvertBandFuse("audio", clt, temp + "guitar_2.wav");
-                    didGuitar2 = true;
-                }
-                else if (clt.EndsWith("\\vox\\audio.clt") && !didVocals)
-                {
-                    Tools.ConvertBandFuse("audio", clt, temp + "vocals.wav");
-                    didVocals = true;
-                }
-            }
-
-            BandFusePath = temp;
-            wavFiles = Directory.GetFiles(temp, "*.wav", SearchOption.TopDirectoryOnly);
-            if (wavFiles.Any())
-            {
-                try
-                {
-                    //the metadata doesn't contain song data, let's get it from the wav files
-                    var stream = Bass.BASS_StreamCreateFile(wavFiles[0], 0L, File.ReadAllBytes(wavFiles[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                    var len = Bass.BASS_ChannelGetLength(stream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                    Parser.Songs[0].Length = (int)(totaltime * 1000);
-                    overrideSongLength = Parser.Songs[0].Length;
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Error:\n" + ex.Message + "\n\nBASS status:\n" + Bass.BASS_ErrorGetCode());
-                }
-
-            }
-            else
-            {
-                if (!message) return;
-                MessageBox.Show("Failed to extract audio streams from XMA file, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-        }
-
-        private void loadPKG(string pkg, bool message = false, bool scanning = true, bool next = false, bool prep = false)
-        {
-            var folder = Application.StartupPath + "\\temp\\";
-            if (!Directory.Exists(folder))
-            {
-                Directory.CreateDirectory(folder);
-            }
-
-            var outFolder = folder + Path.GetFileNameWithoutExtension(pkg).Replace(" ", "").Replace("-", "").Replace("_", "").Trim() + "_ex";
-            Tools.DeleteFolder(outFolder, true);
-            if (!Tools.ExtractPKG(pkg, outFolder, out currentKLIC))
-            {
-                MessageBox.Show("Failed to process that PKG file, can't play it", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            var DTA = Directory.GetFiles(outFolder, "songs.dta", SearchOption.AllDirectories);
-            if (DTA.Count() == 0)
-            {
-                MessageBox.Show("No songs.dta file found, can't play that PKG file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            pkgPath = pkg;
-            loadDTA(DTA[0], message, scanning, next, prep);
-        }
-
-        private void loadSNG(string sng, bool message = false, bool scanning = true, bool next = false, bool prep = false)
-        {
-            sngPath = sng;
-            loadINI(sng, message, scanning, next, prep);
-        }
-
-        private void ExtractXMA(string xml, bool message = false, bool scanning = true, bool next = false, bool prep = false)
-        {
-            XML_PATH = xml;
-            var XMAs = Directory.GetFiles(Path.GetDirectoryName(XML_PATH), "*.xma", SearchOption.TopDirectoryOnly);
-            var ogXMA = XMAs[0];
-
-            if (!ValidateXMLFile(xml, message)) return;
-
-            var album_art = "";
-            var albumPNG = Path.GetDirectoryName(XML_PATH) + "\\album.png";
-            var albumJPG = Path.GetDirectoryName(XML_PATH) + "\\album.jpg";
-            if (File.Exists(albumPNG))
-            {
-                album_art = albumPNG;
-            }
-            else if (File.Exists(albumJPG))
-            {
-                album_art = albumJPG;
-            }
-
-            if (CancelWorkers) return;
-            var song = Parser.Songs[0];
-
-            NextSongArtPNG = album_art;
-            NextSongMIDI = "";
-
-            Song newSong;
-            if (!ValidateNewSong(song, 0, xml, scanning, message, out newSong)) return;
-
-            if (CancelWorkers) return;
             try
             {
-                if (next || prep) //only do when processing for playback
+                if (!ValidateNewSong(
+                    song, 0, txt, true, message, out newSong))
                 {
-                    Tools.DeleteFile(NextSongArtBlurred);
-                    if (File.Exists(NextSongArtPNG))
-                    {
-                        Tools.CreateBlurredArt(NextSongArtPNG, NextSongArtBlurred);
-                    }
+                    return false;
                 }
+            }
+            finally
+            {
+                ActiveSongData = previousSongData;
+            }
 
-                if (scanning)
+            if (!string.IsNullOrWhiteSpace(usSong.Genre))
+            {
+                newSong.Genre = usSong.Genre;
+            }
+
+            Playlist.Add(newSong);
+
+            if (isScanning)
+            {
+                ShowUpdate("Added '" + newSong.Artist +
+                    " - " + newSong.Name + "'");
+            }
+
+            return true;
+        }
+
+        private static void PrepareUltraStar(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var usSong = UltraStarConverter.ReadSong(
+                result.Location);
+
+            if (usSong == null)
+            {
+                throw new InvalidDataException(
+                    "Unable to read UltraStar song.");
+            }
+
+            bool hasStems = HasUltraStarStems(usSong);
+
+            var backing = hasStems
+                ? usSong.InstrumentalFile
+                : usSong.AudioFile;
+
+            if (!File.Exists(backing))
+            {
+                throw new FileNotFoundException(
+                    "Missing UltraStar audio.", backing);
+            }
+
+            var length = result.Entry.Length > 0
+                ? checked((int)result.Entry.Length)
+                : GetUltraStarAudioLength(backing);
+
+            if (length <= 0)
+            {
+                throw new InvalidDataException(
+                    "Invalid UltraStar audio duration.");
+            }
+
+            result.Metadata = CreateUltraStarMetadata(
+                usSong, length);
+
+            result.AudioFolder = result.Workspace;
+
+            var audioFiles = new List<string>();
+
+            token.ThrowIfCancellationRequested();
+
+            // Backing audio
+            var output = Path.Combine(
+                result.AudioFolder,
+                "backing" + Path.GetExtension(backing));
+
+            File.Copy(backing, output, true);
+
+            audioFiles.Add(output);
+
+            token.ThrowIfCancellationRequested();
+
+            // Separate vocals, when available
+            if (hasStems)
+            {
+                var vocals = Path.Combine(
+                    result.AudioFolder,
+                    "vocals" + Path.GetExtension(usSong.VocalsFile));
+
+                File.Copy(usSong.VocalsFile, vocals, true);
+
+                audioFiles.Add(vocals);
+            }
+
+            result.AudioFiles = audioFiles.ToArray();
+
+            Debug.WriteLine(
+                "[US] Audio preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI and lyrics
+            timer.Restart();
+
+            var midi = Path.Combine(
+                result.Workspace, "lyrics.mid");
+
+            if (UltraStarConverter.CreateMidi(usSong, midi))
+            {
+                result.MidiPath = midi;
+            }
+
+            Debug.WriteLine(
+                "[US] MIDI conversion: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Artwork
+            timer.Restart();
+
+            try
+            {
+                if (File.Exists(usSong.CoverFile))
                 {
-                    Playlist.Add(newSong);
-                    if (isScanning)
+                    var cover = Path.Combine(
+                        result.Workspace, "cover.jpg");
+
+                    var blurred = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    using (var image = Image.FromFile(usSong.CoverFile))
                     {
-                        ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
+                        image.Save(cover, ImageFormat.Jpeg);
                     }
-                    return;
+
+                    result.AlbumArtPath = cover;
+
+                    token.ThrowIfCancellationRequested();
+
+                    var tools = new NemoTools();
+
+                    tools.CreateBlurredArt(cover, blurred);
+
+                    if (File.Exists(blurred))
+                    {
+                        result.BlurredArtPath = blurred;
+                    }
                 }
             }
             catch (Exception ex)
+                when (!(ex is OperationCanceledException))
             {
-                if (message)
+                Debug.WriteLine(
+                    "[US] Artwork preparation failed: " + ex.Message);
+            }
+
+            Debug.WriteLine(
+                "[US] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Reference the original video, rather than copying
+            // potentially hundreds of MB into the workspace.
+            result.VideoPath = File.Exists(usSong.VideoFile)
+                ? usSong.VideoFile
+                : "";
+        }
+
+        private void ApplyPreparedUltraStar(
+    PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                !Directory.Exists(prepared.AudioFolder))
+            {
+                throw new InvalidDataException(
+                    "The prepared UltraStar song is incomplete.");
+            }
+
+            isBandFuse = false;
+            isRocksmith = false;
+            isGuitarPraise = false;
+
+            Parser.Songs = new List<SongData>
+    {
+        prepared.Metadata
+    };
+
+            ActiveSongData = prepared.Metadata;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongAudioPath = "";
+
+            CHVideoPath = prepared.VideoPath;
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+        private static int GetUltraStarAudioLength(string audio)
+        {
+            int stream = Bass.BASS_StreamCreateFile(
+                audio, 0L, 0L, BASSFlag.BASS_STREAM_DECODE);
+
+            if (stream == 0) return 0;
+
+            try
+            {
+                long length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length < 0) return 0;
+
+                return Convert.ToInt32(Bass.BASS_ChannelBytes2Seconds(stream, length) * 1000.0);
+            }
+            finally
+            {
+                Bass.BASS_StreamFree(stream);
+            }
+        }
+
+        private static void PrepareCON(
+            PreparedSong result,
+            CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+            var parser = new DTAParser();
+
+            token.ThrowIfCancellationRequested();
+
+            var package = new STFSPackage(result.Location);
+
+            try
+            {
+                if (!package.ParseSuccess)
                 {
-                    MessageBox.Show("Error reading that file:\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    throw new InvalidDataException(
+                        "Unable to open Xbox 360 package.");
                 }
-                return;
-            }
 
-            var temp = Application.StartupPath + "\\temp\\";
-            Tools.DeleteFolder(temp, true);
-            Directory.CreateDirectory(temp);
-            XMA_EXT_PATH = temp + (string.IsNullOrEmpty(Parser.Songs[0].InternalName) ? "temp" : Parser.Songs[0].InternalName);
-            if (!Directory.Exists(XMA_EXT_PATH))
-            {
-                Directory.CreateDirectory(XMA_EXT_PATH);
-            }
-            XMA_PATH = XMA_EXT_PATH + "\\" + Path.GetFileNameWithoutExtension(XML_PATH) + "_all.xma";
-
-
-            if (!File.Exists(ogXMA))
-            {
-                MessageBox.Show("Expected XMA file '" + Path.GetFileName(ogXMA) + "' not found, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-
-            File.Copy(ogXMA, XMA_PATH, true);
-
-            if (!Tools.XMASH(XMA_PATH))
-            {
-                MessageBox.Show("Failed to extract the audio streams from '" + Path.GetFileName(XMA_PATH) + "' - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                Tools.DeleteFile(XMA_EXT_PATH + "\\xmash.exe");
-                return;
-            }
-            Tools.DeleteFile(XMA_EXT_PATH + "\\xmash.exe");
-            Tools.DeleteFile(XMA_PATH);
-
-            var sepXMAs = Directory.GetFiles(XMA_EXT_PATH, "*.xma", SearchOption.TopDirectoryOnly);
-            if (sepXMAs.Count() == 0)
-            {
-                MessageBox.Show("Failed to extract the audio streams from '" + Path.GetFileName(XMA_PATH) + "' - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-
-            foreach (var xma in sepXMAs)
-            {
-                if (!Tools.toWAV(xma))
+                if (!parser.ExtractDTA(package, false) ||
+                    parser.Songs == null ||
+                    result.DTAIndex < 0 ||
+                    result.DTAIndex >= parser.Songs.Count)
                 {
-                    MessageBox.Show("Failed to convert XMA file to WAV - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    Tools.DeleteFile(XMA_EXT_PATH + "\\towav.exe");
-                    return;
-                }
-            }
-            Tools.DeleteFile(XMA_EXT_PATH + "\\towav.exe");
-
-            foreach (var xma in sepXMAs)
-            {
-                Tools.DeleteFile(xma);
-            }
-
-            //rename the files based on assumed order
-            wavFiles = Directory.GetFiles(XMA_EXT_PATH, "*.wav");
-            if (wavFiles.Any())
-            {
-                try
-                {
-                    //the metadata doesn't contain song data, let's get it from the wav files
-                    var stream = Bass.BASS_StreamCreateFile(wavFiles[0], 0L, File.ReadAllBytes(wavFiles[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                    var len = Bass.BASS_ChannelGetLength(stream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                    Parser.Songs[0].Length = (int)(totaltime * 1000);
-                    overrideSongLength = Parser.Songs[0].Length;
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Error:\n" + ex.Message + "\n\nBASS status:\n" + Bass.BASS_ErrorGetCode());
+                    throw new InvalidDataException(
+                        "Unable to read song metadata.");
                 }
 
+                var song = parser.Songs[result.DTAIndex];
+
+                if (string.IsNullOrEmpty(song.Artist) &&
+                    string.Equals(song.Source, "beatles",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    song.Artist = "The Beatles";
+                }
+
+                Debug.WriteLine("[CON] Package and DTA: " +
+                    timer.ElapsedMilliseconds + " ms");
+
+                token.ThrowIfCancellationRequested();
+
+                PrepareCONAssets(
+                    result,
+                    package,
+                    song,
+                    token,
+                    includeArtwork: true);
             }
-            else
+            finally
             {
-                if (!message) return;
-                MessageBox.Show("Failed to extract audio streams from XMA file, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                package.CloseIO();
             }
-            for (var i = wavFiles.Count(); i >= 0; i--)
+        }
+
+        private static void PrepareCONAssets(
+            PreparedSong result,
+            STFSPackage package,
+            SongData song,
+            CancellationToken token,
+            bool includeArtwork)
+        {
+            var tools = new NemoTools();
+            var audio = new nTools();
+            result.Metadata = song;
+
+            var internalName = song.InternalName;
+
+            var songFolder = "songs/" + internalName + "/";
+            var songPath = songFolder + internalName;                      
+
+            token.ThrowIfCancellationRequested();
+
+            var mogg = package.GetFile(songPath + ".mogg");
+
+            if (mogg == null)
             {
-                if (i == wavFiles.Count() - 1)
+                throw new FileNotFoundException(
+                    "Unable to locate the song's MOGG file.");
+            }
+
+            var moggData = mogg.Extract();
+
+            if (moggData == null || moggData.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to extract the song's MOGG file.");
+            }            
+
+            token.ThrowIfCancellationRequested();
+
+            if (!audio.DecM(
+                    moggData,
+                    false,
+                    true,
+                    DecryptMode.ToMemory) ||
+                audio.NextSongOggData == null ||
+                audio.NextSongOggData.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to process the song's audio.");
+            }
+
+            result.AudioData = audio.NextSongOggData;
+
+            // The prepared song now holds the audio reference.
+            audio.NextSongOggData = null;
+            moggData = null;            
+
+            token.ThrowIfCancellationRequested();
+
+            var midi = package.GetFile(songPath + ".mid");
+
+            if (midi != null)
+            {
+                var midiPath = Path.Combine(
+                    result.Workspace, "notes.mid");
+
+                if (midi.ExtractToFile(midiPath) &&
+                    File.Exists(midiPath))
                 {
-                    File.Move(wavFiles[i], XMA_EXT_PATH + "\\song.wav");
+                    result.MidiPath = midiPath;
                 }
-                else if (i == wavFiles.Count() - 2)
+            }
+                        
+            token.ThrowIfCancellationRequested();
+
+            if (!includeArtwork) return;
+            try
+            {
+                var artwork = package.GetFile(
+                    songFolder + "gen/" +
+                    internalName + "_keep.png_xbox");
+
+                if (artwork != null)
                 {
-                    File.Move(wavFiles[i], XMA_EXT_PATH + "\\guitar.wav");
-                }
-                else if (i == wavFiles.Count() - 3)
-                {
-                    File.Move(wavFiles[i], XMA_EXT_PATH + "\\vocals.wav");
-                }
-                else if (i <= wavFiles.Count() - 4)
-                {
-                    switch (i)
+                    var xboxArt = Path.Combine(
+                        result.Workspace, "cover.png_xbox");
+
+                    var albumArt = Path.Combine(
+                        result.Workspace, "cover.png");
+
+                    var blurredArt = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    if (artwork.ExtractToFile(xboxArt))
                     {
-                        case 0:
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_1.wav");
-                            i = -1;
-                            break;
-                        case 1:
-                            File.Move(wavFiles[i - 1], XMA_EXT_PATH + "\\drums_1.wav");
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_2.wav");
-                            i = -1;
-                            break;
-                        case 2:
-                            File.Move(wavFiles[i - 3], XMA_EXT_PATH + "\\drums_1.wav");
-                            File.Move(wavFiles[i - 1], XMA_EXT_PATH + "\\drums_2.wav");
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_3.wav");
-                            i = -1;
-                            break;
-                        case 3:
-                            File.Move(wavFiles[i - 3], XMA_EXT_PATH + "\\drums_1.wav");
-                            File.Move(wavFiles[i - 2], XMA_EXT_PATH + "\\drums_2.wav");
-                            File.Move(wavFiles[i - 1], XMA_EXT_PATH + "\\drums_3.wav");
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_4.wav");
-                            i = -1;
-                            break;
+                        token.ThrowIfCancellationRequested();
+
+                        if (tools.ConvertRBImage(
+                                xboxArt, albumArt, "png", true) &&
+                            File.Exists(albumArt))
+                        {
+                            result.AlbumArtPath = albumArt;
+
+                            token.ThrowIfCancellationRequested();
+
+                            var blurTimer = Stopwatch.StartNew();
+
+                            tools.CreateBlurredArt(
+                                albumArt, blurredArt);
+
+                            Debug.WriteLine(
+                                "[CON] Artwork blur: " +
+                                blurTimer.ElapsedMilliseconds + " ms");
+
+                            if (File.Exists(blurredArt))
+                            {
+                                result.BlurredArtPath = blurredArt;
+                            }
+                        }
                     }
                 }
             }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                // Missing or damaged artwork shouldn't prevent playback.
+                Debug.WriteLine(
+                    "[CON] Artwork preparation failed: " +
+                    ex.Message);
+            }
+
+            token.ThrowIfCancellationRequested();
+
         }
 
-        private void loadPSARC(string psarc, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+        private static void PrepareRockRevolution(
+            PreparedSong result,
+            CancellationToken token)
         {
-            var outFolder = Application.StartupPath + "\\temp";
-            if (Directory.Exists(outFolder))
-            {
-                Tools.DeleteFolder(outFolder, true);
-            }
-            Directory.CreateDirectory(outFolder);
+            var rr = RockRevolutionSong.Read(result.Location);
 
-            var rsFolder = outFolder + "\\" + Path.GetFileNameWithoutExtension(psarc) + "_psarc_RS2014_Pc";
+            result.Metadata = CreateRockRevolutionMetadata(rr);
+            result.BPM = rr.BPM;
 
-            if (!Tools.ExtractPsArc(psarc, outFolder, rsFolder))
+            token.ThrowIfCancellationRequested();
+
+            var stems = RockRevolutionAudio.Decode(
+                rr.FSBPath,
+                result.Workspace);
+
+            token.ThrowIfCancellationRequested();
+
+            result.AudioFolder = Path.GetDirectoryName(stems["backing"]);
+            result.AudioFiles = stems.Values.ToArray();
+
+            try
             {
-                MessageBox.Show("Failed to process that PsArc file, can't play it", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
+                result.MidiPath = RockRevolutionConverter.ConvertExpert(
+                    result.Location,
+                    result.AudioFolder);
             }
-            PlayARCFolder(rsFolder, psarc, message, scanning, next, prep);
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine("Rock Revolution MIDI conversion failed: "
+                    + ex);
+            }
         }
 
-        private bool ValidateHSANFile(string file, bool message)
+        private static SongData CreateGuitarPraiseMetadata(
+        GuitarPraiseConverter.GuitarPraiseSong gp)
         {
-            if (Parser.ReadHSANFile(file)) return true;
+            var song = new SongData();
+            song.Initialize();
 
-            if (message)
-            {
-                MessageBox.Show("Something went wrong reading that HSAN file, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            return false;
+            song.Name = gp.Title;
+            song.Artist = gp.Artist;
+            song.Album = gp.Album;
+            song.YearReleased = gp.Year;
+            song.Length = gp.LengthMs;
+
+            song.InternalName = gp.SongID;
+            song.ShortName = gp.SongID;
+            song.ChartAuthor = "Digital Praise";
+            song.Genre = "Christian Rock";
+            song.FilePath = gp.BackingAudioPath;
+
+            song.Multitrack = true;
+
+            return song;
         }
 
-        private bool ValidateXMLFile(string file, bool message)
+        private static SongData CreateRockRevolutionMetadata(RockRevolutionSong rrSong)
         {
-            if (Parser.ReadXMLFile(file)) return true;
+            var song = new SongData();
+            song.Initialize();
 
-            if (message)
-            {
-                MessageBox.Show("Something went wrong reading that XML file, can't add to the playlist", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            return false;
+            song.Name = rrSong.Title;
+            song.Artist = rrSong.Artist;
+            song.InternalName = rrSong.SongID;
+            song.ShortName = rrSong.SongID;
+            song.ChartAuthor = "Zoë Mode";
+            song.YearReleased = rrSong.Year;
+            song.Length = rrSong.Length;
+            song.PreviewStart = rrSong.PreviewStart;
+            song.PreviewEnd = rrSong.PreviewEnd;
+
+            song.GuitarDiff = rrSong.GuitarDifficulty;
+            song.BassDiff = rrSong.BassDifficulty;
+            song.DrumsDiff = rrSong.DrumsDifficulty;
+
+            song.ChannelsDrums = 2;
+            song.ChannelsDrumsStart = 0;
+
+            song.ChannelsBass = 2;
+            song.ChannelsBassStart = 2;
+
+            song.ChannelsGuitar = 2;
+            song.ChannelsGuitarStart = 4;
+
+            song.ChannelsTotal = 8;
+
+            song.FilePath = rrSong.FSBPath;
+
+            song.Gender = rrSong.Gender;
+            song.Multitrack = true;
+
+            return song;
         }
 
-        private void PlayARCFolder(string folder, string psarc, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+        private bool LoadRockRevolution(
+    string lua, bool message = false)
         {
-            var audioFolder = folder + "\\audio\\windows\\";
-            var OggFiles = Directory.GetFiles(audioFolder, "*.ogg");
-            var artFolder = folder + "\\gfxassets\\album_art\\";
-            var pngFiles = Directory.GetFiles(artFolder, "*.png");
-            var ddsFiles = Directory.GetFiles(artFolder, "*.dds");
-            var album_art = "";
-            var manifestFolder = folder + "\\manifests\\";
-            var metadataFiles = Directory.GetFiles(manifestFolder, "*.hsan", SearchOption.AllDirectories);
-            var sngFolder = folder + "\\songs\\bin\\generic\\";
-            var sngFiles = Directory.GetFiles(sngFolder, "*.sng");
-            var HSAN = "";
-
-            bool hasRhythm = false;
-            bool hasVocals = false;
-
-            if (metadataFiles.Count() > 0)
+            if (string.IsNullOrWhiteSpace(lua) ||
+                !File.Exists(lua) ||
+                !RockRevolutionSong.IsSongFile(lua) ||
+                CancelWorkers)
             {
-                HSAN = metadataFiles[0];
+                return false;
             }
-            if (!ValidateHSANFile(HSAN, message)) return;
 
-            if (pngFiles.Count() > 0)
+            try
             {
-                album_art = pngFiles[0];
-            }
-            else if (ddsFiles.Count() > 0)
-            {
-                for (var i = 0; i < ddsFiles.Count(); i++)
+                var rrSong = RockRevolutionSong.Read(lua);
+
+                var song = CreateRockRevolutionMetadata(rrSong);
+
+                Song newSong;
+
+                var previousSongData = ActiveSongData;
+
+                try
                 {
-                    if (ddsFiles[i].Contains("256"))
+                    if (!ValidateNewSong(
+                        song, 0, lua, true, message, out newSong))
                     {
-                        album_art = ddsFiles[i];
+                        return false;
+                    }
+                }
+                finally
+                {
+                    ActiveSongData = previousSongData;
+                }
+
+                if (CancelWorkers)
+                    return false;
+
+                newSong.BPM = rrSong.BPM;
+
+                Playlist.Add(newSong);
+
+                if (isScanning)
+                {
+                    ShowUpdate("Added '" + newSong.Artist +
+                        " - " + newSong.Name + "'");
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Rock Revolution: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        "Error loading Rock Revolution song:\n\n" +
+                        ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Exclamation);
+                }
+
+                return false;
+            }
+        }        
+
+        private bool LoadGuitarPraise(
+    string dpo, bool message = false)
+        {
+            if (!GuitarPraiseConverter.IsMainAudioFile(dpo))
+                return false;
+
+            GuitarPraiseConverter.LoadSongDatabase(
+                Path.Combine(Application.StartupPath,
+                    "bin", "GuitarPraiseSongs.xml"));
+
+            var gp = GuitarPraiseConverter.ReadSong(dpo);
+
+            if (gp == null)
+                return false;
+
+            var song = CreateGuitarPraiseMetadata(gp);
+
+            Song newSong;
+
+            var previousSongData = ActiveSongData;
+
+            try
+            {
+                if (!ValidateNewSong(
+                    song, 0, dpo, true, message, out newSong))
+                {
+                    return false;
+                }
+            }
+            finally
+            {
+                ActiveSongData = previousSongData;
+            }
+
+            newSong.Genre = "Christian Rock";
+
+            Playlist.Add(newSong);
+
+            if (isScanning)
+            {
+                ShowUpdate("Added '" + newSong.Artist +
+                    " - " + newSong.Name + "'");
+            }
+
+            return true;
+        }
+
+        private static void PrepareGuitarPraise(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            GuitarPraiseConverter.LoadSongDatabase(
+                Path.Combine(Application.StartupPath,
+                    "bin", "GuitarPraiseSongs.xml"));
+
+            var gp = GuitarPraiseConverter.ReadSong(
+                result.Location,
+                result.Entry.Length <= 0);
+
+            if (gp == null)
+            {
+                throw new InvalidDataException(
+                    "Unable to read Guitar Praise song.");
+            }
+
+            if (result.Entry.Length > 0)
+            {
+                gp.LengthMs = checked((int)result.Entry.Length);
+            }
+
+            result.Metadata = CreateGuitarPraiseMetadata(gp);
+
+            token.ThrowIfCancellationRequested();
+
+            result.AudioFolder = result.Workspace;
+
+            var stems = new Dictionary<string, string>
+    {
+        { "backing", gp.BackingAudioPath },
+        { "guitar", gp.GuitarAudioPath },
+        { "bass", gp.BassAudioPath }
+    };
+
+            var audioFiles = new List<string>();
+
+            foreach (var stem in stems)
+            {
+                token.ThrowIfCancellationRequested();
+
+                if (!File.Exists(stem.Value))
+                {
+                    if (stem.Key == "backing")
+                    {
+                        throw new FileNotFoundException(
+                            "Missing Guitar Praise backing audio.");
+                    }
+
+                    continue;
+                }
+
+                var output = Path.Combine(
+                    result.AudioFolder, stem.Key + ".ogg");
+
+                File.WriteAllBytes(output,
+                    GuitarPraiseConverter.DecodeAudio(stem.Value));
+
+                audioFiles.Add(output);
+            }
+
+            result.AudioFiles = audioFiles.ToArray();
+
+            Debug.WriteLine(
+                "[GP] Audio preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            timer.Restart();
+
+            var midi = Path.Combine(result.Workspace, "notes.mid");
+
+            if (GuitarPraiseConverter.CreateMidi(gp, midi))
+            {
+                result.MidiPath = midi;
+            }
+
+            Debug.WriteLine(
+                "[GP] MIDI conversion: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            timer.Restart();
+
+            try
+            {
+                if (File.Exists(gp.AlbumArtPath))
+                {
+                    var cover = Path.Combine(
+                        result.Workspace,
+                        "cover" + Path.GetExtension(gp.AlbumArtPath));
+
+                    var blurred = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    File.Copy(gp.AlbumArtPath, cover, true);
+
+                    result.AlbumArtPath = cover;
+
+                    token.ThrowIfCancellationRequested();
+
+                    var tools = new NemoTools();
+
+                    tools.CreateBlurredArt(cover, blurred);
+
+                    if (File.Exists(blurred))
+                    {
+                        result.BlurredArtPath = blurred;
+                    }
+                }
+            }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[GP] Artwork preparation failed: " + ex.Message);
+            }
+
+            Debug.WriteLine(
+                "[GP] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private void ApplyPreparedGuitarPraise(
+    PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                !Directory.Exists(prepared.AudioFolder))
+            {
+                throw new InvalidDataException(
+                    "The prepared Guitar Praise song is incomplete.");
+            }
+
+            isBandFuse = false;
+            isRocksmith = false;
+            isGuitarPraise = true;
+
+            Parser.Songs = new List<SongData>
+    {
+        prepared.Metadata
+    };
+
+            ActiveSongData = prepared.Metadata;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongAudioPath = "";
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+
+
+        private static bool ExtractBandFuseAssets(
+    STFSPackage container,
+    string temp,
+    bool includePlaybackAssets,
+    CancellationToken token)
+        {
+            var songsFolder = container.GetFolder("songs");
+
+            var artistFolder = songsFolder?
+                .xGetFolders().FirstOrDefault();
+
+            var songFolder = artistFolder?
+                .xGetFolders().FirstOrDefault();
+
+            if (songFolder == null)
+                return false;
+
+            foreach (var file in songFolder.xGetFiles())
+            {
+                token.ThrowIfCancellationRequested();
+
+                switch (file.Name.ToLowerInvariant())
+                {
+                    case "fused.rif":
+                        if (!file.ExtractToFile(
+                            Path.Combine(temp, "fused.rif")))
+                        {
+                            return false;
+                        }
+                        break;
+
+                    case "album.xpr":
+                        if (includePlaybackAssets)
+                        {
+                            file.ExtractToFile(
+                                Path.Combine(temp, "album.xpr"));
+                        }
+                        break;
+                }
+            }
+
+            var stemNames = new Dictionary<string, string>(
+                StringComparer.OrdinalIgnoreCase)
+    {
+        { "back", "backing.clt" },
+        { "bass", "bass.clt" },
+        { "drums", "drums.clt" },
+        { "gtr1", "guitar_1.clt" },
+        { "gtr2", "guitar_2.clt" },
+        { "vox", "vocals.clt" }
+    };
+
+            bool hasAudio = false;
+
+            foreach (var folder in songFolder.xGetFolders())
+            {
+                if (!folder.Name.Equals("gamestems",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var stemFolder in folder.xGetFolders())
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    if (!stemNames.TryGetValue(
+                        stemFolder.Name, out string outputName))
+                    {
+                        continue;
+                    }
+
+                    foreach (var file in stemFolder.xGetFiles())
+                    {
+                        if (!file.Name.Equals("audio.clt",
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        hasAudio = true;
+
+                        if (includePlaybackAssets)
+                        {
+                            var output = Path.Combine(temp, outputName);
+
+                            if (!file.ExtractToFile(output))
+                            {
+                                throw new IOException(
+                                    "Unable to extract " + outputName);
+                            }
+                        }
+
                         break;
                     }
                 }
             }
 
-            if (sngFiles.Count() > 0)
-            {
-                foreach (var sng in sngFiles)
-                {
-                    if (sng.Contains("_bass.sng"))
-                    {
-                        //hasBass = true;
-                    }
-                    else if (sng.Contains("_lead.sng"))
-                    {
-                        //hasLead = true;
-                    }
-                    else if (sng.Contains("_rhythm.sng"))
-                    {
-                        hasRhythm = true;
-                    }
-                    else if (sng.Contains("_vocals.sng"))
-                    {
-                        hasVocals = true;
-                    }
-                }
-            }
+            return File.Exists(Path.Combine(temp, "fused.rif")) &&
+                   hasAudio &&
+                   (!includePlaybackAssets ||
+                    Directory.GetFiles(temp, "*.clt").Any());
+        }
 
-            if (hasVocals)
-            {
-                Parser.Songs[0].VocalsDiff = 1;
-            }
-            else if (hasRhythm)
-            {
-                Parser.Songs[0].RhythmBass = true;
-            }
+        private static SongData CreateBandFuseMetadata(
+    BandFuseConverter.BandFuseSong bf)
+        {
+            var song = new SongData();
+            song.Initialize();
 
-            var bigOgg = "";
-            var sortedOggs = from f in OggFiles orderby new FileInfo(f).Length ascending select f;
-            foreach (var sorted in sortedOggs)
-            {
-                bigOgg = sorted.ToString();
-            }
-            var songAudio = Path.GetDirectoryName(audioFolder) + "\\song.ogg";
-            Tools.MoveFile(bigOgg, songAudio);
+            song.Name = bf.Title;
+            song.Artist = bf.Artist;
+            song.ChartAuthor = "Realta Entertainment";
+            song.Album = bf.Album;
+            song.YearReleased = bf.Year;
+            song.Length = bf.LengthMs;
+            song.Multitrack = true;
 
-            if (CancelWorkers) return;
-            var song = Parser.Songs[0];
+            song.Genre = string.Join(" | ", bf.Genres
+                .Select(g => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(
+                    g.Replace("tags", "")
+                     .Replace("tag", "")
+                     .Replace("genres", "")
+                     .Replace(".", "")
+                     .Trim()
+                     .ToLowerInvariant()))
+                .Where(g => !string.IsNullOrWhiteSpace(g))
+                .Distinct());
 
-            NextSongArtPNG = album_art;
-            NextSongMIDI = "";
+            return song;
+        }
 
-            if (!OggFiles.Any())
-            {
-                MessageBox.Show("Couldn't find audio files for song '" + song.Artist + " - " + song.Name + "', can't add to the playlist",
-                        AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+        private static void PrepareBandFusePackage(
+    PreparedSong result,
+    CancellationToken token,
+    bool includePlaybackAssets)
+        {
+            var timer = Stopwatch.StartNew();
 
-            Song newSong;
-            if (!ValidateNewSong(song, 0, psarc, scanning, message, out newSong)) return;
+            token.ThrowIfCancellationRequested();
 
-            if (CancelWorkers) return;
+            var package = new STFSPackage(result.Location);
+
             try
             {
-                if (next || prep) //only do when processing for playback
+                if (!package.ParseSuccess ||
+                    package.Header.TitleID != 1296435155u)
                 {
-                    Tools.DeleteFile(NextSongArtBlurred);
-                    if (File.Exists(NextSongArtPNG))
+                    throw new InvalidDataException(
+                        "Invalid BandFuse package.");
+                }
+
+                if (!ExtractBandFuseAssets(
+                    package,
+                    result.Workspace,
+                    includePlaybackAssets,
+                    token))
+                {
+                    throw new InvalidDataException(
+                        "Unable to extract BandFuse assets.");
+                }
+            }
+            finally
+            {
+                package.CloseIO();
+            }
+
+            Debug.WriteLine(
+                "[BF] Package extraction: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            var rif = Path.Combine(
+                result.Workspace, "fused.rif");
+
+            var bf = BandFuseConverter.ReadSongMetadata(rif);
+
+            if (bf == null)
+            {
+                throw new InvalidDataException(
+                    "Unable to read BandFuse metadata.");
+            }
+
+            result.Metadata = CreateBandFuseMetadata(bf);
+
+            // MIDI and lyrics
+            timer.Restart();
+
+            var midi = Path.Combine(
+                result.Workspace, "notes.mid");
+
+            if (BandFuseConverter.ConvertBandFuseMidi(rif, midi, 0))
+            {
+                result.MidiPath = midi;
+            }
+
+            Debug.WriteLine(
+                "[BF] MIDI conversion: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            if (!includePlaybackAssets)
+                return;
+
+            result.AudioFolder = result.Workspace;
+
+            result.AudioFiles = Directory.GetFiles(
+                result.AudioFolder, "*.clt");
+
+            timer.Restart();
+
+            foreach (var audio in result.AudioFiles)
+            {
+                token.ThrowIfCancellationRequested();
+
+                var factory = BandFuseAudio.PrepareStreamFactory(audio);
+
+                result.AudioStreamFactories[audio] = factory;
+
+                var stream = factory();
+
+                if (stream == 0)
+                {
+                    throw new InvalidOperationException(
+                        "Unable to prepare BandFuse stream: " +
+                        Bass.BASS_ErrorGetCode());
+                }
+
+                result.AddPreparedStream(audio, stream);
+
+                Debug.WriteLine(
+                    "[BF] Preloaded stream: " +
+                    Path.GetFileName(audio));
+            }
+
+            Debug.WriteLine(
+                "[BF] Audio preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Pro instruments
+            timer.Restart();
+
+            if (BandFuseConverter.ReadProInstruments(
+                rif, out var guitar, out var bass, out var rhythm))
+            {
+                result.ProGuitar = guitar;
+                result.ProBass = bass;
+                result.ProRhythm = rhythm;
+            }
+
+            Debug.WriteLine(
+                "[BF] Pro instruments: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Artwork
+            timer.Restart();
+
+            try
+            {
+                var xpr = Path.Combine(
+                    result.Workspace, "album.xpr");
+
+                var cover = Path.Combine(
+                    result.Workspace, "cover.png");
+
+                var blurred = Path.Combine(
+                    result.Workspace, "cover_blurred.png");
+
+                if (File.Exists(xpr) &&
+                    GameTexture.ConvertToPng(xpr, cover))
+                {
+                    result.AlbumArtPath = cover;
+
+                    token.ThrowIfCancellationRequested();
+
+                    var tools = new NemoTools();
+
+                    tools.CreateBlurredArt(cover, blurred);
+
+                    if (File.Exists(blurred))
                     {
-                        Tools.CreateBlurredArt(NextSongArtPNG, NextSongArtBlurred);
+                        result.BlurredArtPath = blurred;
                     }
                 }
+            }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[BF] Artwork preparation failed: " + ex.Message);
+            }
 
-                nautilus.NextSongOggData = File.ReadAllBytes(songAudio);
-                newSong.Length = song.Length;
-                long length;
-                ProcessMogg(true, 0, "", out length);
-                if (length > newSong.Length)
+            Debug.WriteLine(
+                "[BF] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private int CreateBandFuseStream(string audioFile)
+        {
+            var prepared = CurrentPreparedSong;
+
+            if (prepared != null &&
+                PlayingSong != null &&
+                prepared.Matches(PlayingSong))
+            {
+                if (prepared.TryTakePreparedStream(
+                    audioFile, out int stream))
                 {
-                    newSong.Length = length;
+                    Debug.WriteLine(
+                        "[BF] Reusing preloaded stream: " +
+                        Path.GetFileName(audioFile));
+
+                    return stream;
                 }
 
-                if (scanning)
+                if (prepared.AudioStreamFactories.TryGetValue(
+                    audioFile, out var factory))
                 {
+                    return factory();
+                }
+            }
+
+            return BandFuseAudio.CreateStream(audioFile);
+        }
+
+        private void ExtractBandFuse(
+    string file, bool message = false)
+        {
+            if (!File.Exists(file))
+                return;
+
+            try
+            {
+                using (var scan = new PreparedSong(
+                    new Song { Location = file }))
+                {
+                    Directory.CreateDirectory(scan.Workspace);
+
+                    PrepareBandFusePackage(
+                        scan, CancellationToken.None, false);
+
+                    if (CancelWorkers)
+                        return;
+
+                    var song = scan.Metadata;
+
+                    Song newSong;
+
+                    var previousSongData = ActiveSongData;
+
+                    try
+                    {
+                        if (!ValidateNewSong(
+                            song, 0, file, true, message, out newSong))
+                        {
+                            return;
+                        }
+                    }
+                    finally
+                    {
+                        ActiveSongData = previousSongData;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(song.Genre))
+                    {
+                        newSong.Genre = song.Genre;
+                    }
+
+                    if (File.Exists(scan.MidiPath))
+                    {
+                        var midi = new MIDIStuff();
+
+                        midi.Initialize(false);
+
+                        if (midi.ReadMIDIFile(
+                            scan.MidiPath,
+                            song.HOPOThreshold,
+                            false, false))
+                        {
+                            newSong.BPM = midi.MIDIInfo.AverageBPM;
+                        }
+                    }
+
+                    if (CancelWorkers)
+                        return;
+
                     Playlist.Add(newSong);
+
                     if (isScanning)
                     {
-                        ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
+                        ShowUpdate("Added '" + newSong.Artist +
+                            " - " + newSong.Name + "'");
                     }
                 }
             }
             catch (Exception ex)
             {
+                Debug.WriteLine("[BF] Scanning failed: " + ex);
+
                 if (message)
                 {
-                    MessageBox.Show("Error reading that file:\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(
+                        "Error reading BandFuse song:\n" + ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
                 }
             }
-
-            psarcPath = audioFolder;
-            MoveSongFiles();
-            PrepareForPlayback();
         }
 
-        private void loadGHWT(string ini, bool message = false, bool scanning = true, bool next = false, bool prep = false)
+        private static void PrepareBandFuse(
+    PreparedSong result,
+    CancellationToken token)
         {
-            var outFolder = Application.StartupPath + "\\temp";
-            if (Directory.Exists(outFolder))
+            PrepareBandFusePackage(result, token, true);
+        }
+
+        private void ApplyPreparedBandFuse(
+    PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                !Directory.Exists(prepared.AudioFolder))
             {
-                Tools.DeleteFolder(outFolder, true);
+                throw new InvalidDataException(
+                    "The prepared BandFuse song is incomplete.");
             }
-            Directory.CreateDirectory(outFolder);
 
-            Parser.ReadGHWTDEFile(ini);
+            isBandFuse = true;
+            isRocksmith = false;
+            isGuitarPraise = false;
 
-            if (CancelWorkers) return;
-            var song = Parser.Songs[0];
+            Parser.Songs = new List<SongData>
+    {
+        prepared.Metadata
+    };
 
-            Song newSong;
-            if (!ValidateNewSong(song, 0, ini, scanning, message, out newSong)) return;
+            ActiveSongData = prepared.Metadata;
 
-            if (scanning)
+            currHOPOThreshold = prepared.Metadata.HOPOThreshold;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongAudioPath = "";
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+        private void ExtractXMA(
+    string xml, bool message = false)
+        {
+            if (string.IsNullOrWhiteSpace(xml) ||
+                !File.Exists(xml))
             {
+                return;
+            }
+
+            try
+            {
+                xml = Path.GetFullPath(xml);
+
+                var song = ReadPowerGigMetadata(xml);
+
+                if (CancelWorkers)
+                    return;
+
+                Song newSong;
+
+                var previousSongData = ActiveSongData;
+
+                try
+                {
+                    if (!ValidateNewSong(
+                        song, 0, xml, true, message, out newSong))
+                    {
+                        return;
+                    }
+                }
+                finally
+                {
+                    ActiveSongData = previousSongData;
+                }
+
+                // Obtain BPM without touching the active MIDI parser.
+                using (var scan = new PreparedSong(newSong))
+                {
+                    Directory.CreateDirectory(scan.Workspace);
+
+                    PreparePowerGigMidi(scan);
+
+                    var midi = new MIDIStuff();
+
+                    midi.Initialize(false);
+
+                    if (!midi.ReadMIDIFile(
+                        scan.MidiPath,
+                        song.HOPOThreshold,
+                        false, false))
+                    {
+                        throw new InvalidDataException(
+                            "Unable to read the converted Power Gig MIDI.");
+                    }
+
+                    newSong.BPM = midi.MIDIInfo.AverageBPM;
+                }
+
+                if (CancelWorkers)
+                    return;
+
                 Playlist.Add(newSong);
+
                 if (isScanning)
                 {
-                    ShowUpdate("Added '" + newSong.Artist + " - " + newSong.Name + "'");
+                    ShowUpdate("Added '" + newSong.Artist +
+                        " - " + newSong.Name + "'");
                 }
-                return;
             }
-
-            var albumPNG = Path.GetDirectoryName(ini) + "\\Content\\album.png";
-            var albumJPG = Path.GetDirectoryName(ini) + "\\Content\\album.jpg";
-
-            if (File.Exists(albumPNG))
+            catch (Exception ex)
             {
-                NextSongArtPNG = albumPNG;
+                Debug.WriteLine("[PG] Scanning failed: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        "Error reading that file:\n" + ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
-            else if (File.Exists(albumJPG))
+        }
+
+        private static void PreparePowerGig(
+            PreparedSong result,
+            CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            result.Metadata = ReadPowerGigMetadata(
+                result.Location);
+
+            // Play the original XMA directly.
+            result.AudioFiles = new[]
             {
-                NextSongArtPNG = albumJPG;
-            }
-            NextSongMIDI = "";
+                result.Metadata.FilePath
+            };
 
-            var temp = Application.StartupPath + "\\temp\\";
-            if (!Directory.Exists(temp))
+            token.ThrowIfCancellationRequested();
+
+            int stream = BASS_VGMSTREAM_StreamCreate(
+                result.AudioFiles[0],
+                BASSFlag.BASS_STREAM_DECODE |
+                BASSFlag.BASS_SAMPLE_FLOAT);
+
+            if (stream != 0)
             {
-                Directory.CreateDirectory(temp);
-            }
-            var ext_path = temp + (string.IsNullOrEmpty(Parser.Songs[0].InternalName) ? "temp" : Parser.Songs[0].InternalName);
-            if (!Directory.Exists(ext_path))
-            {
-                Directory.CreateDirectory(ext_path);
-            }
-            ghwtPath = ext_path;
+                result.AddPreparedStream(
+                    result.AudioFiles[0], stream);
 
-            var fsb1 = Path.GetDirectoryName(ini) + "\\Content\\MUSIC\\" + Parser.Songs[0].InternalName + "_1.fsb.xen";
-            var fsb2 = Path.GetDirectoryName(ini) + "\\Content\\MUSIC\\" + Parser.Songs[0].InternalName + "_2.fsb.xen";
-            var fsb3 = Path.GetDirectoryName(ini) + "\\Content\\MUSIC\\" + Parser.Songs[0].InternalName + "_3.fsb.xen";
-
-            var decFSB1 = temp + Path.GetFileName(fsb1);
-            var decFSB2 = temp + Path.GetFileName(fsb2);
-            var decFSB3 = temp + Path.GetFileName(fsb3);
-
-            if (CancelWorkers) return;
-            if (Tools.fsbIsEncrypted(fsb1))
-            {
-                var dec = Tools.DecryptFSBFile(fsb1);
-                File.WriteAllBytes(decFSB1, dec);
-                fsb1 = decFSB1;
-            }
-            if (File.Exists(decFSB1) && Tools.fsbIsEncrypted(decFSB1))
-            {
-                MessageBox.Show("File '" + Path.GetFileName(fsb1) + "' is encrypted and I failed to decrypt it\nCan't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Tools.DeleteFile(decFSB1);
-                return;
-            }
-
-            if (CancelWorkers) return;
-            if (Tools.fsbIsEncrypted(fsb2))
-            {
-                var dec = Tools.DecryptFSBFile(fsb2);
-                File.WriteAllBytes(decFSB2, dec);
-                fsb2 = decFSB2;
-            }
-            if (File.Exists(decFSB2) && Tools.fsbIsEncrypted(decFSB2))
-            {
-                MessageBox.Show("File '" + Path.GetFileName(fsb2) + "' is encrypted and I failed to decrypt it\nCan't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Tools.DeleteFile(decFSB2);
-                return;
-            }
-
-            if (CancelWorkers) return;
-            if (Tools.fsbIsEncrypted(fsb3))
-            {
-                var dec = Tools.DecryptFSBFile(fsb3);
-                File.WriteAllBytes(decFSB3, dec);
-                fsb3 = decFSB3;
-            }
-            if (File.Exists(decFSB3) && Tools.fsbIsEncrypted(decFSB3))
-            {
-                MessageBox.Show("File '" + Path.GetFileName(fsb3) + "' is encrypted and I failed to decrypt it\nCan't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Tools.DeleteFile(decFSB3);
-                return;
-            }
-
-            //extract drum tracks
-            const int frame = 384;//size of each frame of audio
-            const int spacer1 = 1152;//the spacer from one track past the other three
-            const int spacer2 = 768;//the spacer from one track past the other two
-            const int spacer3 = 384;//the spacer from one track past the other
-
-            var kick_audio = ext_path + "\\drums_1.mp3";
-            var snare_audio = ext_path + "\\drums_2.mp3";
-            var cymbal_audio = ext_path + "\\drums_3.mp3";
-            var tom_audio = ext_path + "\\drums_4.mp3";
-            var guitar_audio = ext_path + "\\guitar.mp3";
-            var bass_audio = ext_path + "\\bass.mp3";
-            var vocals_audio = ext_path + "\\vocals.mp3";
-            var backing_audio = ext_path + "\\song.mp3";
-            var crowd_audio = ext_path + "\\crowd.mp3";
-
-            var kick_offset = 0x80;
-            var snare_offset = kick_offset + frame;
-            var cymbal_offset = snare_offset + frame;
-            var tom_offset = cymbal_offset + frame;
-
-            if (CancelWorkers) return;
-            ExtractFSBAudio(fsb1, kick_offset, spacer1, kick_audio);
-            ExtractFSBAudio(fsb1, snare_offset, spacer1, snare_audio);
-            ExtractFSBAudio(fsb1, cymbal_offset, spacer1, cymbal_audio);
-            ExtractFSBAudio(fsb1, tom_offset, spacer1, tom_audio);
-
-            //extract guitar bass vocals
-            var guitar_offset = 0x80;
-            var bass_offset = guitar_offset + frame;
-            var vocals_offset = bass_offset + frame;
-
-            if (CancelWorkers) return;
-            ExtractFSBAudio(fsb2, guitar_offset, spacer2, guitar_audio);
-            ExtractFSBAudio(fsb2, bass_offset, spacer2, bass_audio);
-            ExtractFSBAudio(fsb2, vocals_offset, spacer2, vocals_audio);
-
-            //extract backing and crowd
-            var backing_offset = 0x80;
-            var crowd_offset = backing_offset + frame;
-
-            if (CancelWorkers) return;
-            ExtractFSBAudio(fsb3, backing_offset, spacer3, backing_audio);
-            ExtractFSBAudio(fsb3, crowd_offset, spacer3, crowd_audio);
-
-            mp3Files = Directory.GetFiles(ext_path, "*.mp3");
-            if (mp3Files.Any())
-            {
-                //the metadata doesn't contain song data, let's get it from the mp3 files
-                var stream = Bass.BASS_StreamCreateFile(mp3Files[0], 0L, File.ReadAllBytes(mp3Files[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                var len = Bass.BASS_ChannelGetLength(stream);
-                var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                Parser.Songs[0].Length = (int)(totaltime * 1000);
-                overrideSongLength = Parser.Songs[0].Length;
+                Debug.WriteLine(
+                    "[PG] Preloaded XMA decoder");
             }
             else
             {
-                if (!message) return;
-                MessageBox.Show("Failed to extract audio files from FSB files, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                Debug.WriteLine(
+                    "[PG] Unable to preload XMA decoder: " +
+                    Bass.BASS_ErrorGetCode());
             }
+
+            Debug.WriteLine(
+                "[PG] Metadata and audio: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI
+            timer.Restart();
+
+            PreparePowerGigMidi(result);
+
+            Debug.WriteLine(
+                "[PG] MIDI conversion: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Artwork
+            timer.Restart();
+
+            var folder = Path.GetDirectoryName(result.Location);
+
+            var sourceArt = Path.Combine(folder, "album.png");
+
+            if (!File.Exists(sourceArt))
+            {
+                sourceArt = Path.Combine(folder, "album.jpg");
+            }
+
+            try
+            {
+                if (File.Exists(sourceArt))
+                {
+                    var cover = Path.Combine(
+                        result.Workspace,
+                        "cover" + Path.GetExtension(sourceArt));
+
+                    var blurred = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    File.Copy(sourceArt, cover, true);
+
+                    result.AlbumArtPath = cover;
+
+                    token.ThrowIfCancellationRequested();
+
+                    var tools = new NemoTools();
+
+                    tools.CreateBlurredArt(cover, blurred);
+
+                    if (File.Exists(blurred))
+                    {
+                        result.BlurredArtPath = blurred;
+                    }
+                }
+            }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[PG] Artwork preparation failed: " + ex.Message);
+            }
+
+            Debug.WriteLine(
+                "[PG] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
         }
 
-        private void ExtractFSBAudio(string fsb, long offset, int spacer, string mp3)
+        private void ApplyPreparedPowerGig(
+    PreparedSong prepared)
         {
-            byte[] mp3_data;
-            const int frame = 384;//size of each frame of audio
-
-            using (var ms = new MemoryStream(File.ReadAllBytes(fsb)))
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                !File.Exists(prepared.AudioFiles[0]))
             {
-                using (var br = new BinaryReader(ms))
-                {
-                    br.BaseStream.Seek(offset, SeekOrigin.Begin);
-                    while (br.BaseStream.Position < br.BaseStream.Length)
-                    {
-                        mp3_data = br.ReadBytes(frame);
-                        br.BaseStream.Seek(spacer, SeekOrigin.Current);
+                throw new InvalidDataException(
+                    "The prepared Power Gig song is incomplete.");
+            }
 
-                        using (var bw = new BinaryWriter(new FileStream(mp3, FileMode.Append)))
+            isBandFuse = false;
+            isRocksmith = false;
+            isGuitarPraise = false;
+
+            Parser.Songs = new List<SongData>
+    {
+        prepared.Metadata
+    };
+
+            ActiveSongData = prepared.Metadata;
+
+            currHOPOThreshold = prepared.Metadata.HOPOThreshold;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongAudioPath = prepared.AudioFiles[0];
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+        private static SongData ReadPowerGigMetadata(string xml)
+        {
+            var parser = new DTAParser();
+
+            if (!parser.ReadXMLFile(xml) ||
+                parser.Songs == null ||
+                parser.Songs.Count == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to read Power Gig metadata.");
+            }
+
+            var song = parser.Songs[0];
+
+            var audio = GetPowerGigAudioPath(xml);
+
+            if (!File.Exists(audio))
+            {
+                throw new FileNotFoundException(
+                    "Power Gig XMA audio not found.");
+            }
+
+            song.FilePath = audio;
+
+            return song;
+        }
+
+        private static void PreparePowerGigMidi(
+    PreparedSong result)
+        {
+            var sourceMidi = Path.ChangeExtension(
+                result.Location, ".mid");
+
+            if (!File.Exists(sourceMidi))
+            {
+                throw new FileNotFoundException(
+                    "Power Gig source MIDI not found.", sourceMidi);
+            }
+
+            var inputMidi = Path.Combine(
+                result.Workspace, "source.mid");
+
+            var outputMidi = Path.Combine(
+                result.Workspace, "notes.mid");
+
+            File.Copy(sourceMidi, inputMidi, true);
+
+            if (!PowerGigConverter.ConvertPowerGigMidi(
+                    inputMidi, outputMidi, result.Location) ||
+                !File.Exists(outputMidi) ||
+                new FileInfo(outputMidi).Length <= 14)
+            {
+                throw new InvalidDataException(
+                    "Power Gig MIDI conversion failed.");
+            }
+
+            result.MidiPath = outputMidi;
+        }
+
+        private static string GetPowerGigAudioPath(string xmlPath)
+        {
+            if (string.IsNullOrEmpty(xmlPath) || !File.Exists(xmlPath))
+                return "";
+
+            string folder = Path.GetDirectoryName(xmlPath);
+            string songName = Path.GetFileNameWithoutExtension(xmlPath);
+
+            try
+            {
+                var doc = XDocument.Load(xmlPath);
+
+                var combinedAudio = doc.Descendants()
+                    .FirstOrDefault(x => x.Name.LocalName == "combined_audio");
+
+                string filename = (string)combinedAudio?.Attribute("xbox360_file");
+
+                if (!string.IsNullOrWhiteSpace(filename))
+                {
+                    filename = Path.GetFileName(filename);
+
+                    // Remove packaging suffix, e.g. .xma.e.2 -> .xma
+                    int index = filename.IndexOf(
+                        ".xma.", StringComparison.OrdinalIgnoreCase);
+
+                    if (index >= 0)
+                    {
+                        filename = filename.Substring(0, index + 4);
+                    }
+
+                    string audioPath = Path.Combine(folder, filename);
+
+                    if (File.Exists(audioPath))
+                        return audioPath;
+
+                    // Account for alternate extracted filenames.
+                    if (filename.EndsWith("_all_new.xma", StringComparison.OrdinalIgnoreCase))
+                    {
+                        audioPath = Path.Combine(folder, filename);
+
+                        if (File.Exists(audioPath))
+                            return audioPath;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("PowerGig audio metadata: " + ex.Message);
+            }
+
+            // Fall back to our original naming convention.
+            string[] candidates =
+            {
+                songName + "_all.xma",
+                songName + "_all_new.xma"
+            };
+
+            foreach (string candidate in candidates)
+            {
+                string audioPath = Path.Combine(folder, candidate);
+
+                if (File.Exists(audioPath))
+                    return audioPath;
+            }
+
+            return "";
+        }
+
+        private void InspectRS1Archive(string decryptedPsarc)
+        {
+            using (var archive = new RocksmithPsarc(decryptedPsarc))
+            {
+                Debug.WriteLine("=== OUTER PSARC ===");
+
+                foreach (var entry in archive.Files)
+                {
+                    Debug.WriteLine($"{entry.Path} | {entry.Length:N0} bytes");
+                }
+
+                foreach (var entry in archive.Files.Where(f =>
+                    f.Path.EndsWith(".psarc", StringComparison.OrdinalIgnoreCase)))
+                {
+                    Debug.WriteLine("");
+                    Debug.WriteLine($"=== INNER PSARC: {entry.Path} ===");
+
+                    using (var inner = new RocksmithPsarc(
+                        archive.ReadFile(entry.Path)))
+                    {
+                        var manifest = inner.Files.FirstOrDefault(f =>
+                        f.Path.EndsWith("songs.manifest.json",
+                        StringComparison.OrdinalIgnoreCase));
+
+                        if (manifest != null)
                         {
-                            bw.Write(mp3_data);
+                            string json = Encoding.UTF8.GetString(
+                                inner.ReadFile(manifest.Path));
+
+                            Debug.WriteLine("=== SONG MANIFEST ===");
+                            Debug.WriteLine(json.Substring(0, Math.Min(json.Length, 4000)));
+                        }
+
+                        var audio = inner.Files
+                            .Where(f => f.Path.EndsWith(".ogg",
+                                StringComparison.OrdinalIgnoreCase))
+                            .OrderByDescending(f => f.Length)
+                            .FirstOrDefault();
+
+                        if (audio != null)
+                        {
+                            byte[] data = inner.ReadFile(audio.Path);
+
+                            Debug.WriteLine("=== AUDIO HEADER ===");
+                            Debug.WriteLine(BitConverter.ToString(
+                                data, 0, Math.Min(data.Length, 64)));
+                        }
+
+                        foreach (var innerEntry in inner.Files)
+                        {
+                            Debug.WriteLine(
+                                $"{innerEntry.Path} | {innerEntry.Length:N0} bytes");
                         }
                     }
                 }
             }
         }
 
-        private void songLoader_DoWork(object sender, DoWorkEventArgs e)
+        private void LoadPSARC(
+    string psarc, bool message = false)
         {
-            if (xbox360.Checked)
+            if (!File.Exists(psarc))
+                return;
+
+            try
             {
-                loadCON(SongToLoad, true);
-            }
-            else if (yarg.Checked)
-            {
-                if (Path.GetFileName(SongToLoad) == ".yargsong")
+                using (var scan = new PreparedSong(
+                    new Song { Location = psarc }))
                 {
-                    sngPath = SongToLoad;
-                    pkgPath = "";
-                    loadINI(SongToLoad, true);
+                    Directory.CreateDirectory(scan.Workspace);
+
+                    PrepareRocksmithPackage(
+                        scan, CancellationToken.None, false);
+
+                    if (CancelWorkers)
+                        return;
+
+                    var song = scan.Metadata;
+
+                    Song newSong;
+
+                    var previousSongData = ActiveSongData;
+
+                    try
+                    {
+                        if (!ValidateNewSong(
+                            song, 0, psarc, true, message, out newSong))
+                        {
+                            return;
+                        }
+                    }
+                    finally
+                    {
+                        ActiveSongData = previousSongData;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(song.Genre))
+                    {
+                        newSong.Genre = song.Genre;
+                    }
+
+                    if (File.Exists(scan.MidiPath))
+                    {
+                        var midi = new MIDIStuff();
+
+                        midi.Initialize(true);
+
+                        if (midi.ReadMIDIFile(
+                            scan.MidiPath,
+                            song.HOPOThreshold,
+                            true, false))
+                        {
+                            newSong.BPM = midi.MIDIInfo.AverageBPM;
+                        }
+                    }
+
+                    if (CancelWorkers)
+                        return;
+
+                    Playlist.Add(newSong);
+
+                    if (isScanning)
+                    {
+                        ShowUpdate("Added '" + newSong.Artist +
+                            " - " + newSong.Name + "'");
+                    }
                 }
-                else if (Path.GetExtension(SongToLoad) == ".sng")
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[RS] Scanning failed: " + ex);
+
+                if (message)
                 {
-                    sngPath = SongToLoad;
-                    loadSNG(SongToLoad, true);
+                    MessageBox.Show(
+                        "Error processing Rocksmith file:\n\n" +
+                        ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
                 }
-                else if (Path.GetFileName(SongToLoad) == "songs.dta")
+            }
+        }
+
+        private static void PrepareRocksmith(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            PrepareRocksmithPackage(result, token, true);
+        }
+
+        private void ApplyPreparedRocksmith(
+    PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                !File.Exists(prepared.AudioFiles[0]))
+            {
+                throw new InvalidDataException(
+                    "The prepared Rocksmith song is incomplete.");
+            }
+
+            isRocksmith = true;
+            isBandFuse = false;
+            isGuitarPraise = false;
+
+            Parser.Songs = new List<SongData>
+    {
+        prepared.Metadata
+    };
+
+            ActiveSongData = prepared.Metadata;
+
+            currHOPOThreshold = prepared.Metadata.HOPOThreshold;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongAudioPath = prepared.AudioFiles[0];
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+        private static RocksmithPsarc OpenRS1SongArchive(RocksmithPsarc outer)
+        {
+            var entry = outer.Files
+                .Where(f => f.Path.EndsWith(".psarc",
+                    StringComparison.OrdinalIgnoreCase))
+                .Where(f => !Path.GetFileName(f.Path)
+                    .StartsWith("DLC_Tone_",
+                        StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.Length)
+                .FirstOrDefault();
+
+            if (entry == null)
+                throw new InvalidDataException(
+                    "No Rocksmith song archive found.");
+
+            return new RocksmithPsarc(outer.ReadFile(entry.Path));
+        }
+
+        private static bool ReadRS1Manifest(string json, out SongData result)
+        {
+            result = null;
+            try
+            {
+                var manifest = JObject.Parse(json);
+                var entries = manifest["Entries"] as JObject;
+
+                if (entries == null)
+                    return false;
+
+                var arrangements = entries.Properties()
+                    .Select(p => p.Value["Attributes"] as JObject)
+                    .Where(a => a != null)
+                    .ToList();
+
+                if (arrangements.Count == 0)
+                    return false;
+
+                // Prefer a representative instrumental arrangement.
+                var attributes = arrangements.FirstOrDefault(a =>
+                    a.Value<bool?>("RepresentativeArrangement") == true &&
+                    !string.Equals(a.Value<string>("ArrangementName"),
+                        "Vocals", StringComparison.OrdinalIgnoreCase))
+
+                    ?? arrangements.FirstOrDefault(a =>
+                        !string.Equals(a.Value<string>("ArrangementName"),
+                            "Vocals", StringComparison.OrdinalIgnoreCase))
+
+                    ?? arrangements[0];
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.Name = attributes.Value<string>("SongName") ?? "";
+                song.Artist = attributes.Value<string>("ArtistName") ?? "";
+                song.Album = attributes.Value<string>("AlbumName") ?? "";
+                song.ShortName = attributes.Value<string>("SongKey") ?? "";
+                song.YearReleased = attributes.Value<int?>("SongYear") ?? 0;
+
+                string genre = attributes.Value<string>("Genre") ?? "";
+
+                song.Genre = genre.StartsWith("PLACEHOLDER",
+                    StringComparison.OrdinalIgnoreCase) ? "" : genre;
+
+                song.VocalParts = arrangements.Any(a =>
+                    string.Equals(a.Value<string>("ArrangementName"),
+                        "Vocals", StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
+
+                if (string.IsNullOrWhiteSpace(song.Name) ||
+                    string.IsNullOrWhiteSpace(song.Artist))
                 {
-                    sngPath = "";
-                    pkgPath = "";
-                    loadDTA(SongToLoad, true);
+                    return false;
                 }
-                else
+
+                result = song;
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Rocksmith 2012 manifest: " + ex);
+                return false;
+            }
+        }
+
+        public static bool ReadHSAN(string json, out SongData result)
+        {
+            result = null;
+
+            try
+            {
+                var root = JObject.Parse(json);
+                var entries = root["Entries"] as JObject;
+
+                if (entries == null)
+                    return false;
+
+                var arrangements = entries.Properties()
+                    .Select(p => p.Value["Attributes"] as JObject)
+                    .Where(a => a != null)
+                    .ToList();
+
+                // Find an arrangement containing complete song metadata.
+                var metadata = arrangements
+                    .Where(a => a["SongName"] != null &&
+                                a["ArtistName"] != null)
+                    .OrderByDescending(a =>
+                        a.Value<int?>("Representative") ?? 0)
+                    .FirstOrDefault();
+
+                if (metadata == null)
+                    return false;
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.ChartAuthor = "Rocksmith 2014";
+                song.Name = metadata.Value<string>("SongName") ?? "";
+                song.Artist = metadata.Value<string>("ArtistName") ?? "";
+                song.Album = metadata.Value<string>("AlbumName") ?? "";
+                song.InternalName = metadata.Value<string>("SongKey") ?? "";
+
+                song.YearReleased =
+                    metadata.Value<int?>("SongYear") ?? 0;
+
+                song.Length = Convert.ToInt32(
+                    (metadata.Value<double?>("SongLength") ?? 0)
+                    * 1000.0);
+
+                // Prefer representative arrangements over alternate ones.
+                foreach (var arrangement in arrangements
+                    .OrderBy(a => a.Value<int?>("Representative") ?? 0))
                 {
-                    sngPath = "";
-                    loadINI(SongToLoad, true);
+                    var instrument =
+                        arrangement.Value<string>("ArrangementName") ?? "";
+
+                    var difficulty = GetRocksmithDifficulty(arrangement);
+
+                    switch (instrument.ToLowerInvariant())
+                    {
+                        case "lead":
+                            song.GuitarDiff = difficulty;
+                            break;
+
+                        case "rhythm":
+                            song.RhythmDiff = difficulty;
+                            break;
+
+                        case "bass":
+                            song.BassDiff = difficulty;
+                            break;
+
+                        case "vocals":
+                        case "jvocals":
+                            song.VocalsDiff = 1;
+                            break;
+                    }
+                }
+
+                result = song;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Error parsing HSAN: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static short GetRocksmithDifficulty(JObject arrangement)
+        {
+            double difficulty =
+                arrangement.Value<double?>("SongDifficulty") ?? 0;
+
+            return (short)Math.Max(1,
+                Math.Min(7, Math.Ceiling(difficulty * 7)));
+        }
+
+        private static void PrepareRocksmithAssets(
+    PreparedSong result,
+    RocksmithPsarc archive,
+    bool isRS1,
+    bool includePlaybackAssets,
+    CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            // Metadata
+            var manifest = isRS1
+                ? archive.Files.FirstOrDefault(f =>
+                    f.Path.EndsWith("songs.manifest.json",
+                        StringComparison.OrdinalIgnoreCase))
+                  ?? archive.Files.FirstOrDefault(f =>
+                    f.Path.EndsWith(".json",
+                        StringComparison.OrdinalIgnoreCase))
+                : archive.Files.FirstOrDefault(f =>
+                    f.Path.EndsWith(".hsan",
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (manifest == null)
+            {
+                throw new InvalidDataException(
+                    "Rocksmith metadata not found.");
+            }
+
+            var json = Encoding.UTF8.GetString(
+                archive.ReadFile(manifest.Path));
+
+            SongData song;
+
+            bool success = isRS1
+                ? ReadRS1Manifest(json, out song)
+                : ReadHSAN(json, out song);
+
+            if (!success || song == null)
+            {
+                throw new InvalidDataException(
+                    "Unable to parse Rocksmith metadata.");
+            }
+
+            if (isRS1)
+            {
+                int length = RocksmithConverter2012
+                    .GetSongLengthMs(archive);
+
+                if (length > 0)
+                {
+                    song.Length = length;
                 }
             }
-            else if (rb4PS4.Checked)
+
+            result.Metadata = song;
+
+            // Locate the full-length audio, not the preview.
+            var extension = isRS1 ? ".ogg" : ".wem";
+
+            var audio = archive.Files
+                .Where(f => f.Path.EndsWith(extension,
+                    StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.Length)
+                .FirstOrDefault();
+
+            if (audio == null)
             {
-                loadPS4Files(SongToLoad, true);
+                throw new InvalidDataException(
+                    "Rocksmith audio not found.");
             }
-            else if (rockSmith.Checked)
+
+            Debug.WriteLine(
+                "[RS] Metadata: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI and lyrics
+            timer.Restart();
+
+            var midi = Path.Combine(result.Workspace, "notes.mid");
+
+            bool converted = isRS1
+                ? RocksmithConverter2012.ConvertToMidi(archive, midi)
+                : RocksmithConverter2014.ConvertToMidi(archive, midi);
+
+            if (converted && File.Exists(midi))
             {
-                loadPSARC(SongToLoad, true);
+                result.MidiPath = midi;
             }
-            else if (powerGig.Checked)
+
+            Debug.WriteLine(
+                "[RS] MIDI conversion: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            if (!includePlaybackAssets)
+                return;
+
+            // Audio extraction
+            timer.Restart();
+
+            var wem = Path.Combine(result.Workspace, "backing.wem");
+
+            archive.ExtractFile(audio.Path, wem);
+
+            result.AudioFolder = result.Workspace;
+            result.AudioFiles = new[] { wem };
+
+            Debug.WriteLine(
+                "[RS] Audio extraction: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Prepare the actual audio decoder.
+            timer.Restart();
+
+            var stream = BASS_VGMSTREAM_StreamCreate(
+                wem,
+                BASSFlag.BASS_STREAM_DECODE |
+                BASSFlag.BASS_SAMPLE_FLOAT);
+
+            if (stream == 0)
             {
-                ExtractXMA(SongToLoad, true);
+                throw new InvalidOperationException(
+                    "Unable to prepare Rocksmith audio: " +
+                    Bass.BASS_ErrorGetCode());
             }
-            else if (bandFuse.Checked)
+
+            result.AddPreparedStream(wem, stream);
+
+            Debug.WriteLine(
+                "[RS] Audio decoder: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Pro instruments
+            timer.Restart();
+
+            var proFolder = Path.Combine(
+                result.Workspace, "pro");
+
+            ProInstrumentTrack guitar;
+            ProInstrumentTrack bass;
+            ProInstrumentTrack rhythm;
+
+            bool hasPro;
+
+            if (isRS1)
             {
-                BandFusePath = SongToLoad;
-                ExtractBandFuse(SongToLoad, true);
-            }
-            else if (guitarHero.Checked)
-            {
-                ghwtPath = SongToLoad;
-                loadGHWT(SongToLoad, true);
+                RocksmithConverter2012.ExtractProInstruments(
+                    archive, proFolder);
+
+                hasPro = RocksmithConverter2012.ReadProInstruments(
+                    proFolder, out guitar, out bass, out rhythm);
             }
             else
             {
-                if (pS3.Checked && Path.GetExtension(SongToLoad) == ".pkg")
+                RocksmithProConverter.ExtractProInstruments(
+                    archive, proFolder);
+
+                hasPro = RocksmithProConverter.ReadProInstruments(
+                    proFolder, out guitar, out bass, out rhythm);
+            }
+
+            if (hasPro)
+            {
+                result.ProGuitar = guitar;
+                result.ProBass = bass;
+                result.ProRhythm = rhythm;
+            }
+
+            Debug.WriteLine(
+                "[RS] Pro instruments: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Artwork
+            timer.Restart();
+
+            try
+            {
+                var artFolder = isRS1
+                    ? "GRAssets/AlbumArt/"
+                    : "gfxassets/album_art/";
+
+                var artwork = archive.Files
+                    .Where(f =>
+                        f.Path.StartsWith(artFolder,
+                            StringComparison.OrdinalIgnoreCase) &&
+                        f.Path.EndsWith(".dds",
+                            StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(f => f.Length)
+                    .FirstOrDefault();
+
+                if (artwork != null)
                 {
-                    pkgPath = SongToLoad;
-                    loadPKG(SongToLoad, true);
-                }
-                else
-                {
-                    pkgPath = "";
-                    ActiveSong.yargPath = "";
-                    loadDTA(SongToLoad, true);
+                    var cover = Path.Combine(
+                        result.Workspace, "cover.png");
+
+                    var blurred = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    if (GameTexture.ConvertDdsToPng(
+                        archive.ReadFile(artwork.Path), cover))
+                    {
+                        result.AlbumArtPath = cover;
+
+                        token.ThrowIfCancellationRequested();
+
+                        var tools = new NemoTools();
+
+                        tools.CreateBlurredArt(cover, blurred);
+
+                        if (File.Exists(blurred))
+                        {
+                            result.BlurredArtPath = blurred;
+                        }
+                    }
                 }
             }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[RS] Artwork preparation failed: " + ex.Message);
+            }
+
+            Debug.WriteLine(
+                "[RS] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private static void PrepareRocksmithPackage(
+    PreparedSong result,
+    CancellationToken token,
+    bool includePlaybackAssets)
+        {
+            var timer = Stopwatch.StartNew();
+
+            bool isRS1 = string.Equals(
+                Path.GetExtension(result.Location),
+                ".dat",
+                StringComparison.OrdinalIgnoreCase);
+
+            token.ThrowIfCancellationRequested();
+
+            if (isRS1)
+            {
+                var decrypted = Path.Combine(
+                    result.Workspace, "decrypted.psarc");
+
+                if (!RocksmithConverter2012.TryDecryptDATFile(
+                    result.Location, decrypted))
+                {
+                    throw new InvalidDataException(
+                        "Unable to open Rocksmith 2012 DAT.");
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                using (var outer = new RocksmithPsarc(decrypted))
+                using (var archive = OpenRS1SongArchive(outer))
+                {
+                    Debug.WriteLine(
+                        "[RS2012] Archive preparation: " +
+                        timer.ElapsedMilliseconds + " ms");
+
+                    PrepareRocksmithAssets(
+                        result, archive, true,
+                        includePlaybackAssets, token);
+                }
+            }
+            else
+            {
+                using (var archive = new RocksmithPsarc(result.Location))
+                {
+                    Debug.WriteLine(
+                        "[RS2014] Archive preparation: " +
+                        timer.ElapsedMilliseconds + " ms");
+
+                    PrepareRocksmithAssets(
+                        result, archive, false,
+                        includePlaybackAssets, token);
+                }
+            }
+        }
+
+        private static void PrepareGHWT(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var tools = new NemoTools();
+
+            var song = ReadGHWTMetadata(result.Location);
+
+            result.Metadata = song;
+            result.AudioFolder = result.Workspace;
+
+            var folder = Path.GetDirectoryName(result.Location);
+
+            var content = Path.Combine(folder, "Content");
+            var music = Path.Combine(content, "MUSIC");
+
+            var name = song.InternalName;
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI conversion
+            var expectedName = name + "_song.pak.xen";
+
+            var packages = Directory.GetFiles(
+                folder, "*.pak.xen", SearchOption.AllDirectories);
+
+            var pak = packages.FirstOrDefault(p =>
+                string.Equals(Path.GetFileName(p), expectedName,
+                    StringComparison.OrdinalIgnoreCase))
+
+                ?? packages.FirstOrDefault(p =>
+                    p.EndsWith("_song.pak.xen",
+                        StringComparison.OrdinalIgnoreCase))
+
+                ?? packages.FirstOrDefault();
+
+            if (pak != null)
+            {
+                var localPak = Path.Combine(
+                    result.Workspace, expectedName);
+
+                var midi = Path.Combine(
+                    result.Workspace, "notes.mid");
+
+                File.Copy(pak, localPak, true);
+
+                if (tools.ConvertGHWTDEMidi(localPak, midi, token))
+                {
+                    result.MidiPath = midi;
+                }
+            }
+
+            Debug.WriteLine(
+                "[GHWT] MIDI conversion: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Audio extraction
+            timer.Restart();
+
+            var fsb1 = Path.Combine(music, name + "_1.fsb.xen");
+            var fsb2 = Path.Combine(music, name + "_2.fsb.xen");
+            var fsb3 = Path.Combine(music, name + "_3.fsb.xen");
+
+            ExtractFSBAudio(
+                LoadFSBAudio(fsb1), token,
+                Path.Combine(result.Workspace, "drums_1.mp3"),
+                Path.Combine(result.Workspace, "drums_2.mp3"),
+                Path.Combine(result.Workspace, "drums_3.mp3"),
+                Path.Combine(result.Workspace, "drums_4.mp3"));
+
+            token.ThrowIfCancellationRequested();
+
+            ExtractFSBAudio(
+                LoadFSBAudio(fsb2), token,
+                Path.Combine(result.Workspace, "guitar.mp3"),
+                Path.Combine(result.Workspace, "bass.mp3"),
+                Path.Combine(result.Workspace, "vocals.mp3"));
+
+            token.ThrowIfCancellationRequested();
+
+            ExtractFSBAudio(
+                LoadFSBAudio(fsb3), token,
+                Path.Combine(result.Workspace, "song.mp3"),
+                Path.Combine(result.Workspace, "crowd.mp3"));
+
+            Debug.WriteLine(
+                "[GHWT] Audio extraction: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Prepare audio decoders and determine song duration.
+            timer.Restart();
+
+            var files = Directory.GetFiles(
+                result.AudioFolder, "*.mp3");
+
+            var validFiles = new List<string>();
+
+            int length = 0;
+
+            foreach (var audio in files)
+            {
+                token.ThrowIfCancellationRequested();
+
+                var stream = Bass.BASS_StreamCreateFile(
+                    audio, 0L, 0L,
+                    BASSFlag.BASS_STREAM_DECODE |
+                    BASSFlag.BASS_SAMPLE_FLOAT);
+
+                if (stream == 0)
+                {
+                    Debug.WriteLine(
+                        "[GHWT] Invalid stem: " +
+                        Path.GetFileName(audio));
+
+                    // Only a disposable workspace file.
+                    File.Delete(audio);
+
+                    continue;
+                }
+
+                result.AddPreparedStream(audio, stream);
+
+                validFiles.Add(audio);
+
+                var bytes = Bass.BASS_ChannelGetLength(stream);
+
+                if (bytes > 0)
+                {
+                    var seconds = Bass.BASS_ChannelBytes2Seconds(
+                        stream, bytes);
+
+                    if (seconds > 0 &&
+                        (length == 0 ||
+                         Path.GetFileName(audio).Equals(
+                             "song.mp3",
+                             StringComparison.OrdinalIgnoreCase)))
+                    {
+                        length = (int)(seconds * 1000);
+                    }
+                }
+            }
+
+            if (validFiles.Count == 0 || length <= 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to prepare GHWT DE audio.");
+            }
+
+            result.AudioFiles = validFiles.ToArray();
+            result.Metadata.Length = length;
+
+            Debug.WriteLine(
+                "[GHWT] Audio decoders: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Artwork
+            timer.Restart();
+
+            try
+            {
+                var sourceArt = Path.Combine(content, "album.png");
+
+                if (!File.Exists(sourceArt))
+                {
+                    sourceArt = Path.Combine(content, "album.jpg");
+                }
+
+                if (File.Exists(sourceArt))
+                {
+                    var cover = Path.Combine(
+                        result.Workspace,
+                        "cover" + Path.GetExtension(sourceArt));
+
+                    var blurred = Path.Combine(
+                        result.Workspace, "cover_blurred.png");
+
+                    File.Copy(sourceArt, cover, true);
+
+                    result.AlbumArtPath = cover;
+
+                    token.ThrowIfCancellationRequested();
+
+                    tools.CreateBlurredArt(cover, blurred);
+
+                    if (File.Exists(blurred))
+                    {
+                        result.BlurredArtPath = blurred;
+                    }
+                }
+            }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[GHWT] Artwork preparation failed: " + ex.Message);
+            }
+
+            Debug.WriteLine(
+                "[GHWT] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private void ApplyPreparedGHWT(PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                !Directory.Exists(prepared.AudioFolder))
+            {
+                throw new InvalidDataException(
+                    "The prepared GHWT DE song is incomplete.");
+            }
+
+            isBandFuse = false;
+            isRocksmith = false;
+            isGuitarPraise = false;
+
+            Parser.Songs = new List<SongData>
+    {
+        prepared.Metadata
+    };
+
+            ActiveSongData = prepared.Metadata;
+
+            currHOPOThreshold = prepared.Metadata.HOPOThreshold;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = prepared.MidiPath;
+
+            CurrentSongAudioPath = "";
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
+        }
+
+        private bool TryGetPreparedDecoder(
+    string audioFile, bool take, out int stream)
+        {
+            stream = 0;
+
+            var prepared = CurrentPreparedSong;
+
+            if (prepared == null ||
+                PlayingSong == null ||
+                !prepared.Matches(PlayingSong))
+            {
+                return false;
+            }
+
+            return take
+                ? prepared.TryTakePreparedStream(audioFile, out stream)
+                : prepared.TryPeekPreparedStream(audioFile, out stream);
+        }
+        private void LoadGHWT(
+    string ini, bool message = false)
+        {
+            if (!File.Exists(ini))
+                return;
+
+            try
+            {
+                var song = ReadGHWTMetadata(ini);
+
+                if (CancelWorkers)
+                    return;
+
+                Song newSong;
+
+                var previousSongData = ActiveSongData;
+
+                try
+                {
+                    if (!ValidateNewSong(
+                        song, 0, ini, true, message, out newSong))
+                    {
+                        return;
+                    }
+                }
+                finally
+                {
+                    ActiveSongData = previousSongData;
+                }
+
+                Playlist.Add(newSong);
+
+                if (isScanning)
+                {
+                    ShowUpdate("Added '" + newSong.Artist +
+                        " - " + newSong.Name + "'");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[GHWT] Scanning failed: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private static byte[] LoadFSBAudio(string fsb)
+        {
+            if (!File.Exists(fsb))
+                throw new FileNotFoundException("FSB not found", fsb);
+
+            byte[] data;
+            var tools = new NemoTools();
+
+            if (tools.fsbIsEncrypted(fsb))
+            {
+                data = tools.DecryptFSBFile(fsb);
+            }
+            else
+            {
+                data = File.ReadAllBytes(fsb);
+            }
+
+            // Validate the decrypted FSB4 header
+            if (data == null || data.Length < 0x80 ||
+                data[0] != 'F' ||
+                data[1] != 'S' ||
+                data[2] != 'B' ||
+                data[3] != '4')
+            {
+                throw new InvalidDataException($"Failed to load or decrypt '{Path.GetFileName(fsb)}'");
+            }
+
+            return data;
+        }
+        private static SongData ReadGHWTMetadata(string ini)
+        {
+            var parser = new DTAParser();
+
+            if (!parser.ReadGHWTDEFile(ini) ||
+                parser.Songs == null ||
+                parser.Songs.Count == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to read GHWT DE metadata.");
+            }
+
+            var song = parser.Songs[0];
+
+            var name = song.InternalName;
+
+            if (string.IsNullOrWhiteSpace(name) ||
+                name == "." ||
+                name == ".." ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                throw new InvalidDataException(
+                    "Invalid GHWT DE song checksum.");
+            }
+
+            song.Multitrack = true;
+
+            return song;
+        }
+
+        private static void ExtractFSBAudio(
+            byte[] fsbData,
+            CancellationToken token,
+            params string[] outputFiles)
+        {
+            const int frame = 384;
+            const int offset = 0x80;
+
+            var streams = new FileStream[outputFiles.Length];
+
+            try
+            {
+                // Open each output file only once
+                for (int i = 0; i < outputFiles.Length; i++)
+                {
+                    streams[i] = new FileStream(
+                        outputFiles[i],
+                        FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        65536);
+                }
+
+                int position = offset;
+
+                while (position < fsbData.Length)
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    for (int i = 0; i < streams.Length; i++)
+
+                    {
+                        if (position >= fsbData.Length)
+                            break;
+
+                        int count = Math.Min(
+                            frame, fsbData.Length - position);
+
+                        streams[i].Write(fsbData, position, count);
+
+                        position += count;
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var stream in streams)
+                {
+                    stream?.Dispose();
+                }
+            }
+        }
+
+        private void ApplyPreparedIniSong(
+    PreparedSong prepared)
+        {
+            if (prepared.Metadata == null)
+            {
+                throw new InvalidDataException(
+                    "Missing prepared song metadata.");
+            }
+
+            prepared.Entry.isSoundSystem =
+                Path.GetExtension(prepared.MetadataPath).Equals(
+                    ".ini", StringComparison.OrdinalIgnoreCase) &&
+                IsSoundSystemSong(prepared.MetadataPath);
+
+            // Extracted CONs use the existing Rock Band activator.
+            if (prepared.AudioData.Length > 0)
+            {
+                ApplyPreparedRockBand(prepared);
+            }
+            else
+            {
+                if (prepared.AudioFiles.Length == 0)
+                {
+                    throw new InvalidDataException(
+                        "Missing prepared audio files.");
+                }
+
+                isBandFuse = false;
+                isRocksmith = false;
+                isGuitarPraise = false;
+
+                Parser.Songs = new List<SongData>
+        {
+            prepared.Metadata
+        };
+
+                ActiveSongData = prepared.Metadata;
+
+                currHOPOThreshold = prepared.Metadata.HOPOThreshold;
+
+                overrideSongLength = prepared.Metadata.Length;
+
+                CurrentSongArt = prepared.AlbumArtPath;
+                CurrentSongArtBlurred = prepared.BlurredArtPath;
+                CurrentSongMIDI = prepared.MidiPath;
+
+                CurrentSongAudioPath = "";
+
+                IntroSilence = prepared.IntroSilence;
+                OutroSilence = prepared.OutroSilence;
+            }
+
+            CHVideoPath = prepared.VideoPath;
+        }
+
+        private void songLoader_DoWork(
+    object sender, DoWorkEventArgs e)
+        {
+            ScanSong(SongToLoad, true);
         }
 
         private void batchSongLoader_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
@@ -2940,10 +6619,8 @@ namespace cPlayer
                 ShowUpdate(msg);
                 MarkAsModified();
                 if (PlayingSong == null) return;
-                if (picShuffle.Tag.ToString() != "shuffle" && PlayingSong.Index == lstPlaylist.Items.Count - 1)
-                {
-                    GetNextSong();
-                }
+
+                RefreshUpcomingSong();
             }
         }
 
@@ -2997,62 +6674,102 @@ namespace cPlayer
                 e.Effect = DragDropEffects.All;
         }
 
-        private void frmMain_FormClosing(object sender, FormClosingEventArgs e)
+        private bool preloadShutdownComplete;
+        private async void frmMain_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (GIFOverlay != null)
+            try
             {
-                var result = MessageBox.Show("Thre is a pending process running, exiting now may corrupt data!\nClick OK to force the program to exit\nClick Cancel to return and wait", AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Exclamation);
-                if (result == DialogResult.Cancel)
+                if (preloadShutdownComplete)
+                {
+                    return;
+                }
+
+                if (isClosing)
                 {
                     e.Cancel = true;
                     return;
                 }
-            }
-            if (Text.Contains("*"))
-            {
-                if (MessageBox.Show("You have unsaved changes on the current playlist\nAre you sure you want to close cPlayer?",
-                    AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (GIFOverlay != null)
+                {
+                    var result = MessageBox.Show("Thre is a pending process running, exiting now may corrupt data!\nClick OK to force the program to exit\nClick Cancel to return and wait", AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Exclamation);
+                    if (result == DialogResult.Cancel)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+                }
+                if (Text.Contains("*"))
+                {
+                    if (MessageBox.Show("You have unsaved changes on the current playlist\nAre you sure you want to close cPlayer?",
+                        AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+                }
+                isClosing = true;
+
+                Task pendingPreload = preloadTask
+                ?? (Task)Task.CompletedTask;
+
+                Task pendingManual = manualPreparationFinished?.Task
+                    ?? (Task)Task.CompletedTask;
+
+                EndPreloading();
+
+                var pendingWork = Task.WhenAll(
+                    pendingPreload, pendingManual);
+
+                bool closeAgain = !pendingWork.IsCompleted;
+
+                if (closeAgain)
                 {
                     e.Cancel = true;
-                    return;
+
+                    Enabled = false;
+
+                    await pendingWork;
+                }
+
+                StopPassthrough();
+                StopPlayback();
+                StopStageKits();
+                StopStageKitCommandWorker();
+                ReleaseCurrentPreparedSong();
+                Bass.BASS_Free();
+                DisposeProHighwayLayer();
+                DisposeVocalBackground();
+                DisposeVocalImageCache();
+                SaveConfig();
+                DeleteUsedFiles();
+                var folder = Application.StartupPath + "\\temp\\";
+                Tools.DeleteFolder(folder, true);
+                if (closeAgain)
+                {
+                    preloadShutdownComplete = true;
+
+                    BeginInvoke(new MethodInvoker(Close));
                 }
             }
-            isClosing = true;
-            StopPassthrough();
-            StopPlayback();
-            StopStageKits();
-            StopStageKitCommandWorker();
-            Bass.BASS_Free();
-            SaveConfig();
-            DeleteUsedFiles();
-            var folder = Application.StartupPath + "\\temp\\";
-            Tools.DeleteFolder(folder, true);
+            catch { }            
         }
 
-        private void DeleteUsedFiles(bool all_files = true)
+        private static void NormalizeWiiSongMetadata(SongData song)
         {
-            //let's not leave over any files by mistake
-            Tools.DeleteFile(Path.GetTempPath() + "o");
-            Tools.DeleteFile(Path.GetTempPath() + "m");
-            Tools.DeleteFile(Path.GetTempPath() + "temp");
+            if (!string.IsNullOrWhiteSpace(song.FilePath))
+            {
+                var path = song.FilePath.Replace('\\', '/');
+
+                song.InternalName = path.Substring(
+                    path.LastIndexOf('/') + 1);
+            }
+        }
+
+
+        private void DeleteUsedFiles()
+        {
+            // Temporary downloaded artwork cache.
             Tools.DeleteFolder(TempFolder, true);
-            Tools.DeleteFile(NextSongArtBlurred);
-            if (xbox360.Checked || pS3.Checked)
-            {
-                Tools.DeleteFile(NextSongMIDI);
-            }
-            if (!yarg.Checked && !fortNite.Checked && rockSmith.Checked && !guitarHero.Checked)
-            {
-                //Tools.DeleteFile(NextSongArtPNG);
-                Tools.DeleteFile(CurrentSongArt);
-            }
-            if (!all_files) return;
-            //Tools.DeleteFile(CurrentSongArt);
-            Tools.DeleteFile(CurrentSongArtBlurred);
-            if (xbox360.Checked || pS3.Checked)
-            {
-                Tools.DeleteFile(CurrentSongMIDI);
-            }
         }
 
         private void lstPlaylist_SelectedIndexChanged(object sender, EventArgs e)
@@ -3153,7 +6870,7 @@ namespace cPlayer
             //initialize matrix
             //matrix must be float[output_channels, input_channels]
             var matrix = new float[2, chans];
-            var ArrangedChannels = ArrangeStreamChannels(chans, true);
+            var ArrangedChannels = ArrangeStreamChannels(chans, ActiveSongData.ChannelsDrums <= 6);
             if (ActiveSongData.ChannelsDrums > 0 && doAudioDrums)
             {
                 //for drums it's a bit tricky because of the possible combinations
@@ -3192,6 +6909,18 @@ namespace cPlayer
                         matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 2, Stem.Drums);
                         //stereo kit
                         matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 4, Stem.Drums);
+                        break;
+                    case 7: //only observed in PowerGig songs
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 1, 0, Stem.Drums);
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 1, Stem.Drums);
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 3, Stem.Drums);
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 5, Stem.Drums);
+                        break;
+                    case 8: //only observed in PowerGig songs
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 0, Stem.Drums);
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 2, Stem.Drums);
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 4, Stem.Drums);
+                        matrix = DoMatrixPanning(matrix, ArrangedChannels, 2, 6, Stem.Drums);
                         break;
                 }
             }
@@ -3347,13 +7076,7 @@ namespace cPlayer
         
         private void UpdateTime(bool seek = false, bool update = false)
         {
-            var timeSelection = seek ? PlaybackSeek : PlaybackSeconds;
-
-            if (PlayingSong != null && timeSelection * 1000 > PlayingSong.Length)
-            {
-                picNext_MouseClick(null, null);
-                return;
-            }
+            var timeSelection = seek ? PlaybackSeek : PlaybackSeconds;                       
 
             int wholeSeconds = (int)timeSelection;
 
@@ -3388,7 +7111,10 @@ namespace cPlayer
             if (panelSlider.Cursor == Cursors.NoMoveHoriz || reset || PlayingSong == null)
                 return;
 
-            var percent = timeSelection / ((double)PlayingSong.Length / 1000);
+            var percent = PlayingSong.Length > 0
+    ? Math.Max(0.0, Math.Min(1.0,
+        timeSelection / (PlayingSong.Length / 1000.0)))
+    : 0.0;
             int sliderLeft = panelLine.Left + (int)((panelLine.Width - panelSlider.Width) * percent);
 
             // Only move slider if pixel position actually changed
@@ -3401,6 +7127,47 @@ namespace cPlayer
             if (!update) return;
 
             DoPracticeSessions(GetCorrectedTime());
+        }
+
+        private void ValidatePlaybackDuration()
+        {
+            if (PlayingSong == null)
+                return;
+
+            double duration = 0.0;
+
+            foreach (var stream in BassStreams)
+            {
+                long bytes = Bass.BASS_ChannelGetLength(stream);
+
+                if (bytes <= 0)
+                    continue;
+
+                double seconds = Bass.BASS_ChannelBytes2Seconds(
+                    stream, bytes);
+
+                duration = Math.Max(duration, seconds);
+            }
+
+            if (duration <= 0 ||
+                double.IsNaN(duration) ||
+                double.IsInfinity(duration))
+                return;
+
+            long actualLength = (long)Math.Round(duration * 1000.0);
+
+            if (PlayingSong.Length <= 0 ||
+                Math.Abs(PlayingSong.Length - actualLength) > 2000)
+            {
+                Debug.WriteLine(
+                    $"[PLAYBACK] Corrected song duration: " +
+                    $"{PlayingSong.Length} -> {actualLength} ms");
+
+                PlayingSong.Length = actualLength;
+
+                lblDuration.Text = Parser.GetSongDuration(
+                    actualLength.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         private void panelLine_MouseClick(object sender, MouseEventArgs e)
@@ -3418,7 +7185,6 @@ namespace cPlayer
             if (Bass.BASS_ChannelIsActive(BassMixer) == BASSActive.BASS_ACTIVE_PAUSED || Bass.BASS_ChannelIsActive(BassMixer) == BASSActive.BASS_ACTIVE_PLAYING)
             {
                 SetPlayLocation(PlaybackSeconds);
-                //var track_vol = (float)Utils.DBToLevel(Convert.ToDouble(-1 * (MinVolume - VolumeLevel)), 1.0);
                 Bass.BASS_ChannelSetAttribute(BassMixer, BASSAttribute.BASS_ATTRIB_VOL, masterVol);
             }
             UpdateTime(false, !PlaybackTimer.Enabled);
@@ -3437,7 +7203,7 @@ namespace cPlayer
             if (Bass.BASS_ChannelIsActive(BassMixer) != BASSActive.BASS_ACTIVE_PLAYING) return;
             PlaybackTimer.Enabled = false;
             StopPlayback();
-            _ = StartPlaybackAsync(doFade, false);
+            _ = StartPlaybackAsync(doFade);
         }
                 
         private int ShuffleSongs(bool can_repeat = false)
@@ -3477,15 +7243,42 @@ namespace cPlayer
 
         private void doSongPreparer()
         {
+            if (isClosing ||
+                songPreparer.IsBusy ||
+                lstPlaylist.SelectedItems.Count != 1)
+            {
+                return;
+            }
+
+            var prepare = GetSongPreparer();
+
+            if (prepare == null)
+                return;
+
             DoClickStop();
+
             GetActiveSong(lstPlaylist.SelectedItems[0].SubItems[0]);
+
             NextSongIndex = lstPlaylist.SelectedIndices[0];
+
             EnableDisable(false);
-            nautilus.NextSongOggData = new byte[0];
-            nautilus.ReleaseStreamHandle(true);
-            ActiveSong.yargPath = "";
+
             InitiateGIFOverlay();
-            songPreparer.RunWorkerAsync();
+
+            manualPreparationCancellation =
+                new CancellationTokenSource();
+
+            manualPreparationFinished =
+                new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var task = PrepareManualSongAsync(
+                ActiveSong,
+                preloadTask,
+                manualPreparationCancellation.Token,
+                prepare);
+
+            songPreparer.RunWorkerAsync(task);
         }
 
         private void UpdateHighlights()
@@ -3505,113 +7298,380 @@ namespace cPlayer
             lstPlaylist.Items[index].Tag = 1; //played
         }
 
-        private void songPreparer_DoWork(object sender, DoWorkEventArgs e)
+        private void songPreparer_DoWork(
+    object sender, DoWorkEventArgs e)
         {
-            if (songExtractor.IsBusy && NextSong.Location == ActiveSong.Location)
+            if (!(e.Argument is Task<PreparedSong> task))
             {
-                do
-                {//wait here
-                } while (songExtractor.IsBusy);
+                throw new InvalidOperationException(
+                    "No song preparation task supplied.");
             }
 
-            if (xbox360.Checked)
+            try
             {
-                loadCON(ActiveSong.Location, false, false, false, true);
+                e.Result = task.GetAwaiter().GetResult();
             }
-            else if (yarg.Checked)
+            catch (OperationCanceledException)
             {
-                if (Path.GetExtension(ActiveSong.Location) == ".yargsong")
-                {
-                    sngPath = ActiveSong.Location;
-                    loadINI(ActiveSong.Location, false, false, false, true);
-                }
-                else if (Path.GetExtension(ActiveSong.Location) == ".sng")
-                {
-                    sngPath = ActiveSong.Location;
-                    loadSNG(ActiveSong.Location, false, false, false, true);
-                }
-                else if (Path.GetFileName(ActiveSong.Location) == "songs.dta")
-                {
-                    pkgPath = "";
-                    sngPath = "";
-                    loadDTA(ActiveSong.Location, false, false, false, true);
-                }
-                else
-                {
-                    sngPath = "";
-                    loadINI(ActiveSong.Location, false, false, false, true);
-                }
-            }
-            else if (rb4PS4.Checked)
-            {
-                pkgPath = "";
-                sngPath = "";
-                loadPS4Files(ActiveSong.Location, false, false, false, true);
-            }
-            else if (fortNite.Checked)
-            {
-                loadINI(ActiveSong.Location, false, false, false, true);
-            }
-            else if (guitarHero.Checked)
-            {
-                ghwtPath = ActiveSong.Location;
-                loadGHWT(ActiveSong.Location, false, false, false, true);
-            }
-            else if (rockSmith.Checked)
-            {
-                loadPSARC(ActiveSong.Location, false, false, false, true);
-            }
-            else if (powerGig.Checked)
-            {
-                ExtractXMA(ActiveSong.Location, false, false, false, true);
-            }
-            else if (bandFuse.Checked)
-            {
-                BandFusePath = ActiveSong.Location;
-                ExtractBandFuse(ActiveSong.Location, false, false, false, true);
-            }
-            else
-            {
-                if (pS3.Checked && Path.GetExtension(ActiveSong.Location) == ".pkg")
-                {
-                    pkgPath = ActiveSong.Location;
-                    loadPKG(ActiveSong.Location, false, false, false, true);
-                }
-                else
-                {
-                    pkgPath = "";
-                    loadDTA(ActiveSong.Location, false, false, false, true);
-                }
+                e.Cancel = true;
             }
         }
 
-        private void songPreparer_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
+        private void CompleteManualPreparation(
+        RunWorkerCompletedEventArgs e)
         {
-            MoveSongFiles();
-            isScanning = batchSongLoader.IsBusy || songLoader.IsBusy;
-            UpdateNotifyTray();
-            PrepareForPlayback();
-            UpdateHighlights();
-        }
+            var finished = manualPreparationFinished;
+            var cancellation = manualPreparationCancellation;
 
-        private void PrepareForPlayback() //mainly for GHWT:DE
-        {
-            if ((!yarg.Checked && !fortNite.Checked && !guitarHero.Checked && !powerGig.Checked && !bandFuse.Checked) && (CurrentSongAudio == null || CurrentSongAudio.Length == 0))
+            manualPreparationFinished = null;
+            manualPreparationCancellation = null;
+
+            PreparedSong prepared = null;
+
+            try
             {
-                if (AlreadyTried)
+                if (!e.Cancelled && e.Error == null)
                 {
-                    MessageBox.Show("Unable to play that song - either the song files are in use by another program or the audio file is encrypted", AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    prepared = e.Result as PreparedSong;
+                }
+
+                if (isClosing ||
+                    cancellation.IsCancellationRequested ||
+                    e.Cancelled)
+                {
+                    return;
+                }
+
+                if (e.Error != null)
+                {
+                    throw e.Error;
+                }
+
+                if (prepared == null ||
+                    !prepared.Matches(ActiveSong))
+                {
+                    throw new InvalidDataException(
+                        "Manual song preparation failed.");
+                }
+
+                var activate = GetSongActivator();
+
+                if (activate == null)
+                    return;
+
+                // Resolve the playlist position again.
+                var row = -1;
+
+                for (int i = 0; i < lstPlaylist.Items.Count; i++)
+                {
+                    if (int.TryParse(
+                        lstPlaylist.Items[i].SubItems[0].Text,
+                        out int index) &&
+                        index > 0 &&
+                        index <= Playlist.Count &&
+                        prepared.Matches(Playlist[index - 1]))
+                    {
+                        row = i;
+                        break;
+                    }
+                }
+
+                if (row < 0)
+                    return;
+
+                NextSongIndex = row;
+
+                lstPlaylist.SelectedIndices.Clear();
+                lstPlaylist.Items[row].Selected = true;
+                lstPlaylist.Items[row].Focused = true;
+
+                Debug.WriteLine(
+                    "[PLAYBACK] Activating manually prepared song: " +
+                    prepared.Entry.Name);
+
+                PrepareForPlayback(prepared, activate);
+
+                prepared = null;
+
+                UpdateHighlights();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Manual preparation: " + ex);
+
+                if (!isClosing)
+                {
+                    MessageBox.Show(
+                        ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Exclamation);
+                }
+            }
+            finally
+            {
+                if (prepared != null &&
+                    !ReferenceEquals(prepared, CurrentPreparedSong))
+                {
+                    prepared.Dispose();
+                }
+
+                cancellation.Dispose();
+
+                if (GIFOverlay != null)
+                {
+                    GIFOverlay.Close();
+                    GIFOverlay = null;
+                }
+
+                if (!isClosing)
+                {
+                    isScanning = batchSongLoader.IsBusy ||
+                                 songLoader.IsBusy;
+
+                    UpdateNotifyTray();
                     EnableDisable(true);
-                    AlreadyTried = false;
                 }
-                else
-                {
-                    AlreadyTried = true;
-                    doSongPlayback();
-                }
+
+                finished.TrySetResult(true);
+            }
+        }
+
+        private void songPreparer_RunWorkerCompleted(
+    object sender, RunWorkerCompletedEventArgs e)
+        {
+            CompleteManualPreparation(e);
+        }
+
+        private readonly Stopwatch preparedPlaybackTimer = new Stopwatch();
+
+        private async Task AdvancePreparedSongAsync()
+        {
+            if (advancingPreparedSong ||
+                isClosing ||
+                PlayingSong == null)
+            {
                 return;
             }
+
+            var target = queuedSong;
+            var current = PlayingSong;
+            var activate = GetSongActivator();
+            var generation = playbackGeneration;
+
+            if (target == null || activate == null)
+                return;
+
+            if (ReferenceEquals(target, current))
+            {
+                DoLoop();
+                return;
+            }
+
+            advancingPreparedSong = true;
+
+            PreparedSong prepared = null;
+
+            try
+            {
+                prepared = await TakePreparedSongAsync(target).ConfigureAwait(true);
+
+                // Another playback action superseded this one.
+                if (isClosing ||
+                    generation != playbackGeneration ||
+                    !ReferenceEquals(current, PlayingSong) ||
+                    !ReferenceEquals(target, queuedSong) ||
+                    activate != GetSongActivator())
+                {
+                    return;
+                }
+
+                // Resolve the current visible playlist position.
+                var row = -1;
+
+                for (var i = 0; i < lstPlaylist.Items.Count; i++)
+                {
+                    int index;
+
+                    if (!int.TryParse(
+                        lstPlaylist.Items[i].SubItems[0].Text,
+                        out index))
+                    {
+                        continue;
+                    }
+
+                    index--;
+
+                    if (index < 0 || index >= Playlist.Count)
+                        continue;
+
+                    if (!ReferenceEquals(Playlist[index], target))
+                        continue;
+
+                    row = i;
+                    break;
+                }
+
+                if (row < 0)
+                {
+                    RefreshUpcomingSong();
+                    return;
+                }
+
+                PlaybackTimer.Enabled = false;
+
+                lstPlaylist.SelectedIndices.Clear();
+
+                lstPlaylist.Items[row].Selected = true;
+                lstPlaylist.Items[row].Focused = true;
+                lstPlaylist.EnsureVisible(row);
+
+                // Fall back to the original loader if preparation failed.
+                if (prepared == null)
+                {
+                    Debug.WriteLine(
+                        "[PLAYBACK] Falling back to original loader: " +
+                        target.Name);
+
+                    doSongPlayback();
+                    return;
+                }
+
+                Debug.WriteLine(
+                    "[PLAYBACK] Activating: " + target.Name);
+
+                var timer = Stopwatch.StartNew();
+
+                randomizeBackgroundImage();
+
+                NextSongIndex = row;
+
+                GetActiveSong(lstPlaylist.Items[row].SubItems[0]);
+
+                ActiveSong.yargPath = "";
+
+                preparedPlaybackTimer.Restart();
+                PrepareForPlayback(prepared, activate);
+
+                // CurrentPreparedSong now owns this preparation.
+                prepared = null;
+
+                UpdateHighlights();
+                UpdateNotifyTray();
+
+                Debug.WriteLine(
+                    "[PLAYBACK] Handoff initiated in " +
+                    timer.ElapsedMilliseconds + " ms");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "[PLAYBACK] Prepared handoff failed: " + ex);
+
+                MessageBox.Show(
+                    "Error starting prepared song:\n\n" +
+                    ex.Message,
+                    AppName,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Exclamation);
+            }
+            finally
+            {
+                if (prepared != null &&
+                    !ReferenceEquals(prepared, CurrentPreparedSong))
+                {
+                    prepared.Dispose();
+                }
+
+                advancingPreparedSong = false;
+            }
+        }
+
+        private bool TryPrepareCurrentMixer(PreparedSong prepared)
+        {
+            // Combined Fortnite Opus audio.
+            if (fortNite.Checked &&
+                string.Equals(
+                    Path.GetExtension(CurrentSongAudioPath),
+                    ".fogg",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return PrepMixerRB3(true);
+            }
+
+            // Power Gig XMA.
+            if (powerGig.Checked)
+                return PrepMixerRB3(false, true);
+
+            // Rocksmith WEM.
+            if (rockSmith.Checked)
+                return PrepMixerRB3(false, false, true);
+
+            // Combined MOGG audio.
+            if (prepared.AudioData.Length > 0)
+                return PrepMixerRB3();
+
+            // Loose audio stems.
+            if (prepared.AudioFiles.Length == 0)
+                return false;
+
+            var drums = doAudioDrums;
+            var bass = doAudioBass;
+            var guitar = doAudioGuitar;
+            var keys = doAudioKeys;
+            var vocals = doAudioVocals;
+            var backing = doAudioBacking;
+            var crowd = doAudioCrowd;
+
+            try
+            {
+                doAudioDrums = true;
+                doAudioBass = true;
+                doAudioGuitar = true;
+                doAudioKeys = true;
+                doAudioVocals = true;
+                doAudioBacking = true;
+                doAudioCrowd = true;
+
+                return PrepMixerPC(prepared.AudioFiles);
+            }
+            finally
+            {
+                doAudioDrums = drums;
+                doAudioBass = bass;
+                doAudioGuitar = guitar;
+                doAudioKeys = keys;
+                doAudioVocals = vocals;
+                doAudioBacking = backing;
+                doAudioCrowd = crowd;
+            }
+        }
+
+        private void PrepareForPlayback(
+    PreparedSong prepared,
+    Action<PreparedSong> activate)
+        {
+            if (prepared == null ||
+                prepared.Metadata == null ||
+                activate == null)
+            {
+                throw new InvalidDataException(
+                    "Prepared song is incomplete.");
+            }
+
+            if (prepared.AudioData.Length == 0 &&
+                prepared.AudioFiles.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "Prepared song contains no audio.");
+            }
+
             ClearAll();
+
+            CurrentPreparedSong = prepared;
+
+            activate(prepared);
+
             EnableDisable(true);
             ChangeDisplay();
             var index = Convert.ToInt16(lstPlaylist.Items[NextSongIndex].SubItems[0].Text) - 1;
@@ -3642,7 +7702,14 @@ namespace cPlayer
             EnableDisableButtons(true);
             panelSlider.Cursor = Cursors.Hand;
             panelLine.Cursor = Cursors.Hand;
-            SetVideoPlayerPath(PlayingSong.Location);
+            if (yarg.Checked || ultraStarDeluxe.Checked)
+            {
+                SetVideoPlayerPath(PlayingSong.Location);
+            }
+            else
+            {
+                CHVideoPath = "";
+            }
             if (!File.Exists(CurrentSongArt))
             {
                 displayAlbumArt = false;
@@ -3654,7 +7721,7 @@ namespace cPlayer
             }
             UpdateButtons();
             UpdateDisplay();
-            _ = StartPlaybackAsync(PlaybackSeconds == 0, true);
+            _ = StartPlaybackAsync(PlaybackSeconds == 0, drawingPrepared: true);
         }
 
         private void EnableDisableButtons(bool enabled)
@@ -3666,12 +7733,59 @@ namespace cPlayer
 
         private void PrepareForDrawing()
         {
-            if (PlayingSong == null) return;
+            if (PlayingSong == null) return;            
             MIDITools.Initialize(true);
-            if (!MIDITools.ReadMIDIFile(CurrentSongMIDI, currHOPOThreshold, true))
+            if (CurrentPreparedSong?.SynchronizedVisual != null)
+            {
+                PracticeSessions = MIDITools.PracticeSessions;
+                _beatMarkers.Clear();
+                return;
+            }
+            if (!MIDITools.ReadMIDIFile(CurrentSongMIDI, currHOPOThreshold, true, PlayingSong.isSoundSystem))
             {
                 ShowUpdate("Error reading MIDI file!");
                 displayAudioSpectrum = true;
+            }
+            var prepared = CurrentPreparedSong;
+
+            if (prepared != null &&
+                prepared.Matches(PlayingSong) &&
+                (prepared.ProGuitar != null ||
+                 prepared.ProBass != null ||
+                 prepared.ProRhythm != null))
+            {
+                if (prepared.ProGuitar != null)
+                {
+                    MIDITools.MIDI_Chart.ProGuitar =
+                        prepared.ProGuitar;
+                }
+
+                if (prepared.ProBass != null)
+                {
+                    MIDITools.MIDI_Chart.ProBass =
+                        prepared.ProBass;
+                }
+
+                if (prepared.ProRhythm != null)
+                {
+                    MIDITools.MIDI_Chart.ProRhythm =
+                        prepared.ProRhythm;
+                }
+            }            
+            else
+            {
+                try
+                {
+                    MIDITools.ApplyProTuning(
+                        MIDITools.MIDI_Chart.ProGuitar,
+                        ActiveSongData.ProGuitarTuning);
+
+                    MIDITools.ApplyProTuning(
+                        MIDITools.MIDI_Chart.ProBass,
+                        ActiveSongData.ProBassTuning);
+                }
+                catch (Exception)
+                { }
             }
             PracticeSessions = MIDITools.PracticeSessions;
             if (!MIDITools.PhrasesVocals.Phrases.Any() || !MIDITools.LyricsVocals.Lyrics.Any())
@@ -3690,59 +7804,142 @@ namespace cPlayer
 
         private int GetTrackstoDraw()
         {
-            const int tall = 2;
-            var tracks = 0;
-            if (MIDITools.MIDI_Chart.Drums.ChartedNotes.Any() && doMIDIDrums)
+            var chart = MIDITools.MIDI_Chart;
+
+            if (chart == null)
+                return 0;
+
+            int tracks = 0;
+
+            bool allowProStrings = !doVerticalChart && !doMIDIChart;
+
+            bool hasDrums =
+                doMIDIDrums && chart.Drums.ChartedNotes.Any();
+
+            bool hasProBass =
+                allowProStrings && doMIDIProBass &&
+                chart.ProBass.ChartedNotes.Any();
+
+            bool hasBass =
+                !hasProBass && (doMIDIBass || doMIDIProBass) &&
+                chart.Bass.ChartedNotes.Any();
+
+            bool hasProGuitar =
+                allowProStrings && doMIDIProGuitar &&
+                chart.ProGuitar.ChartedNotes.Any();
+
+            bool hasGuitar =
+                !hasProGuitar && (doMIDIGuitar || doMIDIProGuitar) &&
+                chart.Guitar.ChartedNotes.Any();
+
+            bool hasProRhythm =
+                allowProStrings && doMIDIProKeys &&
+                chart.ProRhythm.ChartedNotes.Any();
+
+            bool hasProKeys =
+                doMIDIProKeys && chart.ProKeys.ChartedNotes.Any() &&
+                (!doMIDIChart || PlayingSong.hasProKeys);
+
+            bool hasKeys =
+                !hasProKeys && (doMIDIKeys || doMIDIProKeys) &&
+                chart.Keys.ChartedNotes.Any();
+
+            if (hasDrums) tracks++;
+            if (hasBass || hasProBass) tracks++;
+            if (hasGuitar || hasProGuitar) tracks++;
+            if (hasProRhythm) tracks++;
+
+            if (hasProKeys)
+            {
+                tracks += doMIDIChart && chart.ProKeys.NoteRange.Count <= 8
+                    ? 1 : 2;
+            }
+            else if (hasKeys)
             {
                 tracks++;
             }
-            if (MIDITools.MIDI_Chart.Bass.ChartedNotes.Any() && doMIDIBass)
+
+            bool hasVocals =
+                chart.Vocals.ChartedNotes.Any() &&
+                (doMIDIVocals || doMIDIHarmonies) &&
+                !doMIDINoVocals;
+
+            if (hasVocals)
             {
-                tracks++;
+                tracks += chart.Vocals.NoteRange.Count > 8 ||
+                          doVerticalChart || doRockBandChart
+                    ? 2 : 1;
             }
-            if (MIDITools.MIDI_Chart.Guitar.ChartedNotes.Any() && doMIDIGuitar)
-            {
-                tracks++;
-            }
-            if (MIDITools.MIDI_Chart.Keys.ChartedNotes.Any() && doMIDIKeys)
-            {
-                tracks++;
-            }
-            else if (MIDITools.MIDI_Chart.ProKeys.ChartedNotes.Any() && doMIDIProKeys && PlayingSong.hasProKeys)
-            {
-                if (MIDITools.MIDI_Chart.ProKeys.NoteRange.Count > 8)
-                {
-                    tracks += tall;
-                }
-                else
-                {
-                    tracks++;
-                }
-            }
-            if (!MIDITools.MIDI_Chart.Vocals.ChartedNotes.Any() || ((!doMIDIVocals && !doMIDIHarmonies) || doMIDINoVocals)) return tracks;
-            if (MIDITools.MIDI_Chart.Vocals.NoteRange.Count > 8 || doVerticalChart || doRockBandChart)
-            {
-                tracks += tall;
-            }
-            else
-            {
-                tracks++;
-            }
+
             return tracks;
+        }
+
+        private Bitmap _cachedVocalBackground;
+        private bool _cachedVocalBackgroundVertical;
+        private Bitmap GetCachedVocalBackground(
+            int width, int height, bool vertical)
+        {
+            if (_cachedVocalBackground != null &&
+                _cachedVocalBackground.Width == width &&
+                _cachedVocalBackground.Height == height &&
+                _cachedVocalBackgroundVertical == vertical)
+            {
+                return _cachedVocalBackground;
+            }
+
+            DisposeVocalBackground();
+
+            var source = vertical
+                ? Resources.frostedglass75
+                : Resources.frostedglass50;
+
+            var bitmap = new Bitmap(
+                width,
+                height,
+                PixelFormat.Format32bppPArgb);
+
+            try
+            {
+                using (var g = Graphics.FromImage(bitmap))
+                {
+                    g.Clear(Color.Transparent);
+
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode =
+                        InterpolationMode.HighQualityBicubic;
+
+                    g.PixelOffsetMode =
+                        PixelOffsetMode.HighQuality;
+
+                    g.DrawImage(
+                        source,
+                        new Rectangle(0, 0, width, height),
+                        0, 0,
+                        source.Width, source.Height,
+                        GraphicsUnit.Pixel);
+                }
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
+
+            _cachedVocalBackground = bitmap;
+            _cachedVocalBackgroundVertical = vertical;
+
+            return _cachedVocalBackground;
+        }
+
+        private void DisposeVocalBackground()
+        {
+            _cachedVocalBackground?.Dispose();
+            _cachedVocalBackground = null;
         }
 
         private void DrawMIDIFile(Size size, Graphics graphics)
         {
             if (MIDITools.MIDI_Chart == null) return;
-            const int tall = 2;
-            var tracks = GetTrackstoDraw();
-            if (tracks == 0) return;
-            var panel_height = size.Height - GetHeightDiff();
-            var track_height = panel_height / tracks;
-            var track_y = lblSections.Visible ? lblSections.Height : 0;
-            int Index;
-            var track_color = 1;
-            var renderSize = activeRenderingResolution;// new Size(1920, 1080);
 
             if (secondScreen != null)
             {
@@ -3754,6 +7951,27 @@ namespace cPlayer
                 SetPicVisualsBackColorIfChanged(Color.Black);
             }
 
+            const int tall = 2;
+            var tracks = GetTrackstoDraw();
+
+            // Allow lyrics-only rendering without instrument tracks.
+            if (tracks == 0)
+            {
+                DrawLyrics(size, graphics,
+                    (doRockBandChart || doVerticalChart || doMIDIChart)
+                        ? RBStyleVocalsBackgroundColor
+                        : Color.FromArgb(127, 200, 200, 200));
+
+                return;
+            }
+
+            var panel_height = size.Height - GetHeightDiff();
+            var track_height = panel_height / tracks;
+            var track_y = lblSections.Visible ? lblSections.Height : 0;
+            int Index;
+            var track_color = 1;
+            var renderSize = activeRenderingResolution;
+
             if (doMIDIChart)
             {
                 if (MIDITools.MIDI_Chart.Drums.ChartedNotes.Count > 0 && doMIDIDrums)
@@ -3764,7 +7982,7 @@ namespace cPlayer
                     MIDITools.MIDI_Chart.Drums.ActiveIndex = Index;
                     track_color++;
                 }
-                if (MIDITools.MIDI_Chart.Bass.ChartedNotes.Count > 0 && doMIDIBass)
+                if (MIDITools.MIDI_Chart.Bass.ChartedNotes.Count > 0 && (doMIDIBass || doMIDIProBass) && MIDITools.MIDI_Chart.ProBass.ChartedNotes.Count == 0)
                 {
                     track_y += track_height;
                     DrawTrackBackground(graphics, track_y, track_height, track_color, PlayingSong.isRhythmOnBass ? "RHYTHM GUITAR" : "BASS", MIDITools.MIDI_Chart.Bass.Solos, Instrument.Bass);
@@ -3772,7 +7990,7 @@ namespace cPlayer
                     MIDITools.MIDI_Chart.Bass.ActiveIndex = Index;
                     track_color++;
                 }
-                if (MIDITools.MIDI_Chart.Guitar.ChartedNotes.Count > 0 && doMIDIGuitar)
+                if (MIDITools.MIDI_Chart.Guitar.ChartedNotes.Count > 0 && (doMIDIGuitar || doMIDIProGuitar) && MIDITools.MIDI_Chart.ProGuitar.ChartedNotes.Count == 0)
                 {
                     track_y += track_height;
                     DrawTrackBackground(graphics, track_y, track_height, track_color, "GUITAR", MIDITools.MIDI_Chart.Guitar.Solos, Instrument.Guitar);
@@ -3793,7 +8011,7 @@ namespace cPlayer
                     MIDITools.MIDI_Chart.ProKeys.ActiveIndex = Index;
                     track_color++;
                 }
-                else if (MIDITools.MIDI_Chart.Keys.ChartedNotes.Count > 0 && doMIDIKeys)
+                else if (MIDITools.MIDI_Chart.Keys.ChartedNotes.Count > 0 && (doMIDIKeys || doMIDIProKeys) && MIDITools.MIDI_Chart.ProKeys.ChartedNotes.Count == 0)
                 {
                     track_y += track_height;
                     DrawTrackBackground(graphics, track_y, track_height, track_color, PlayingSong.isRhythmOnKeys ? "RHYTHM GUITAR" : "KEYS", MIDITools.MIDI_Chart.Keys.Solos, Instrument.Keys);
@@ -3808,7 +8026,24 @@ namespace cPlayer
             }
             List<MIDITrack> activeTracks = new List<MIDITrack>();
             var waitY = GetYForRBVocals() + (vocalsHeight / 2);
-            if (MIDITools.PhrasesVocals != null && MIDITools.MIDI_Chart.Vocals.ChartedNotes.Count > 0)
+            // Support songs with lyrics but no pitched vocal notes.
+            bool hasVocalNotes =
+                MIDITools.MIDI_Chart.Vocals.ChartedNotes.Count > 0;
+
+            bool hasVocalLyrics =
+                MIDITools.PhrasesVocals != null &&
+                MIDITools.PhrasesVocals.Phrases.Count > 0 &&
+                MIDITools.LyricsVocals != null &&
+                MIDITools.LyricsVocals.Lyrics.Count > 0;
+
+            if (!hasVocalNotes && hasVocalLyrics)
+            {
+                DrawLyrics(size, graphics,
+                    (doRockBandChart || doVerticalChart || doMIDIChart)
+                        ? RBStyleVocalsBackgroundColor
+                        : Color.FromArgb(127, 200, 200, 200));
+            }
+            if (MIDITools.PhrasesVocals != null && hasVocalNotes)
             {
                 var multVocals = 1;
                 if (MIDITools.MIDI_Chart.Vocals.NoteRange.Count > 8 || doVerticalChart || doRockBandChart)
@@ -3827,9 +8062,14 @@ namespace cPlayer
                                 graphics.FillRectangle(overlayBrush, 0, 0, renderSize.Width, vocalsHeight + 8);
                             }
                         }
-                        graphics.DrawImage(doVerticalChart ? Resources.frostedglass75 : Resources.frostedglass50, 0, doRockBandChart ? GetYForRBVocals() : 0, renderSize.Width, vocalsHeight + 8);
-                        DrawPhraseMarkers(graphics, MIDITools.PhrasesVocals, vocalsHeight, 4);
-                        track_y = vocalsHeight;
+                        graphics.DrawImageUnscaled(
+                        GetCachedVocalBackground(
+                            renderSize.Width,
+                            vocalsHeight + 8,
+                            doVerticalChart),
+                            0,
+                            doRockBandChart? GetYForRBVocals() : 0);
+                        DrawPhraseMarkers(graphics, MIDITools.PhrasesVocals, vocalsHeight, 4);                        
                     }
                     else
                     {
@@ -3842,7 +8082,10 @@ namespace cPlayer
                 {
                     DrawLyrics(size, graphics, (doRockBandChart || doVerticalChart || doMIDIChart) ? RBStyleVocalsBackgroundColor : Color.FromArgb(127, 200, 200, 200));
                 }
-                if ((!doMIDIVocals && !doMIDIHarmonies) || doMIDINoVocals) return;                
+                if ((!doMIDIVocals && !doMIDIHarmonies) || doMIDINoVocals)
+                {
+                    return;
+                }
                 if (MIDITools.MIDI_Chart.Harm3.ChartedNotes.Count > 0 && doMIDIHarmonies)
                 {
                     activeTracks.Add(MIDITools.MIDI_Chart.Harm3);
@@ -3953,7 +8196,7 @@ namespace cPlayer
 
                             if (wait > 0)
                             {
-                                DrawWaitTimeTextRB(graphics, activeTracks[0].ChartedNotes, waitY, waitY, renderSize.Width / 2, wait.ToString("0"));
+                                DrawWaitTimeTextRB(graphics, waitY, waitY, renderSize.Width / 2, wait.ToString("0"));
                             }
                         }
                     }
@@ -3961,7 +8204,10 @@ namespace cPlayer
             }
 
             if ((!doVerticalChart && !doRockBandChart) || MIDITools.PhrasesVocals.Phrases.Count == 0) return;
-            DrawHitbox(graphics, bmpHitboxVocals, HitboxVocalsX + (bmpHitboxVocals.Width / 2) - 4, GetYForRBVocals(), 4, vocalsHeight, 1, "");
+            if (!doMIDINoVocals)
+            {
+                DrawHitbox(graphics, bmpHitboxVocals, HitboxVocalsX + (bmpHitboxVocals.Width / 2) - 4, GetYForRBVocals(), 4, vocalsHeight, 1, "");
+            }
         }
 
         private void DrawHitbox(Graphics graphics, Bitmap image, int posX, int posY, int width, int height, float opacity, string trackName)
@@ -4032,6 +8278,8 @@ namespace cPlayer
                 trackWidth,
                 horizonY.ToString("0.###"),
                 hitboxY.ToString("0.###"),
+                HighwayAngleFactor,
+                perspectiveRatio,
                 strips);
 
             if (_trackTrapezoidCache.TryGetValue(key, out var cached))
@@ -4050,7 +8298,7 @@ namespace cPlayer
 
             float centerX = chartLeft + (trackWidth / 2f);
 
-            const float topWidthFactor = HighwayAngleFactor;
+            float topWidthFactor = HighwayAngleFactor;
             float topW = trackWidth * topWidthFactor;
 
             float topLeftX = centerX - (topW / 2f);
@@ -4076,12 +8324,15 @@ namespace cPlayer
                 float t0 = (float)i / strips;
                 float t1 = (float)(i + 1) / strips;
 
-                float y0 = horizonY + (spanY * t0);
-                float y1 = horizonY + (spanY * t1);
+                float p0 = (float)ProjectHighwayDepth(t0, perspectiveRatio);
+                float p1 = (float)ProjectHighwayDepth(t1, perspectiveRatio);
+
+                float y0 = horizonY + (spanY * p0);
+                float y1 = horizonY + (spanY * p1);
                 float h = Math.Max(1f, y1 - y0);
 
-                float leftX = LerpF(topLeftX, bottomLeftX, t0);
-                float rightX = LerpF(topRightX, bottomRightX, t0);
+                float leftX = LerpF(topLeftX, bottomLeftX, p0);
+                float rightX = LerpF(topRightX, bottomRightX, p0);
                 float w = Math.Max(1f, rightX - leftX);
 
                 destRects[i] = new RectangleF(leftX, y0, w, h);
@@ -4108,8 +8359,7 @@ namespace cPlayer
         private Bitmap BuildFadedSoloOverlayBitmap(RBLaneLayout lane, Size renderSize)
         {
             float hitboxY = renderSize.Height - 50f;
-            const float horizonPercent = 0.50f;
-            float horizonY = hitboxY * horizonPercent;
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
             float trapezoidBottom = lane.Id == "ProKeys" ? hitboxY : hitboxY + 20f;
 
             var highlight = GetRockBandBackgroundBitmap(lane.Id, true);
@@ -4147,8 +8397,7 @@ namespace cPlayer
                 return null;
 
             float hitboxY = renderSize.Height - 50f;
-            const float horizonPercent = 0.50f;
-            float horizonY = hitboxY * horizonPercent;
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
             float trapezoidBottom = lane.Id == "ProKeys" ? hitboxY : hitboxY + 20f;
 
             int drawWidth = lane.Id == "ProKeys" ? lane.Width * 2 : lane.Width;
@@ -4176,13 +8425,17 @@ namespace cPlayer
             return bmp;
         }
 
-        private Bitmap[] BuildAnimatedTrackFillFrames(RBLaneLayout lane, bool isSolo, Size renderSize, int frameCount = 16)
+        private Bitmap[] BuildAnimatedTrackFillFrames(
+            RBLaneLayout lane,
+            bool isSolo,
+            Size renderSize,
+            int frameCount = 16)
         {
             var frames = new Bitmap[frameCount];
 
             float hitboxY = renderSize.Height - 50f;
-            const float horizonPercent = 0.50f;
-            float horizonY = hitboxY * horizonPercent;
+
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
             float trapezoidBottom = lane.Id == "ProKeys" ? hitboxY : hitboxY + 20f;
 
             var bg = GetRockBandBackgroundBitmap(lane.Id, isSolo);
@@ -4199,7 +8452,10 @@ namespace cPlayer
             {
                 float offset = (wrapHeight * i) / (float)frameCount;
 
-                var bmp = new Bitmap(Math.Max(1, lane.Width), renderSize.Height, PixelFormat.Format32bppPArgb);
+                var bmp = new Bitmap(
+                    Math.Max(1, lane.Width),
+                    renderSize.Height,
+                    PixelFormat.Format32bppPArgb);
 
                 using (var g = Graphics.FromImage(bmp))
                 {
@@ -4208,13 +8464,13 @@ namespace cPlayer
                     DrawTrackPerspectiveTrapezoidFilled(
                         g,
                         bg,
-                        0,
-                        0,
-                        renderSize.Height,
-                        lane.Width,
-                        horizonY,
-                        trapezoidBottom,
-                        offset,
+                        chartLeft: 0,
+                        topY: 0,
+                        trackHeight: renderSize.Height,
+                        trackWidth: lane.Width,
+                        horizonY: horizonY,
+                        hitboxY: trapezoidBottom,                        
+                        scrollOffset: offset,
                         strips: 48
                     );
                 }
@@ -4227,6 +8483,13 @@ namespace cPlayer
             }
 
             return frames;
+        }                   
+
+        private static float ClampF(float value, float min, float max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
         }
 
         private void DrawTrackPerspectiveTrapezoidFilled(
@@ -4529,13 +8792,14 @@ namespace cPlayer
             double playbackWindow,
             double minScale,
             double maxScale,
-            double depthPower
+            double perspectiveRatio
         )
         {
+            if (isGuitarPraise) return; //the game notes are being read with absolute timing not based on a beat system, so don't draw beat lines for this game
             if (_beatMarkers == null || _beatMarkers.Count == 0) return;
 
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t) => Math.Pow(t, depthPower);
+            double EaseIn(double t) => ProjectHighwayDepth(t, perspectiveRatio);
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             float trackCenterX = chartLeft + (trackWidth / 2f);
@@ -4640,7 +8904,7 @@ namespace cPlayer
             int trackWidth,
             List<RBLaneLayout> lanes)
         {
-            string lanePart = string.Join("|", lanes.Select(l => $"{l.Id}:{l.Label}:{l.Width}"));
+            string lanePart = string.Join("|", lanes.Select(l => $"{l.Id}:{l.Label}:{l.X}:{l.Width}"));
 
             return string.Join(";",
                 renderSize.Width,
@@ -4660,6 +8924,15 @@ namespace cPlayer
             return track != null &&
                    track.Solos != null &&
                    track.Solos.Any(solo => solo.MarkerBegin <= PlaybackSeconds && solo.MarkerEnd > PlaybackSeconds);
+        }
+
+        private bool IsTrackSolo(ProInstrumentTrack track, double correctedTime)
+        {
+            return track != null &&
+                   track.Solos != null &&
+                   track.Solos.Any(solo =>
+                       solo.MarkerBegin <= correctedTime &&
+                       solo.MarkerEnd > correctedTime);
         }
 
         private Bitmap GetRockBandBackgroundBitmap(string laneId, bool isSolo)
@@ -4730,8 +9003,7 @@ namespace cPlayer
                 g.Clear(Color.Transparent);
 
                 float hitboxY = renderSize.Height - 50f;
-                const float horizonPercent = 0.50f;
-                float horizonY = ((hitboxY - 0f) * horizonPercent);
+                float horizonY = GetHighwayHorizonY(hitboxY, (float)highwayAngleFactorValue);
 
                 if (chartVerticalValue)
                 {
@@ -4824,7 +9096,7 @@ namespace cPlayer
             // Trapezoid geometry (straight sides)
             float centerX = chartLeft + (trackWidth / 2f);
 
-            const float topWidthFactor = HighwayAngleFactor; // tweak 0.45–0.70
+            float topWidthFactor = HighwayAngleFactor;
             float topW = trackWidth * topWidthFactor;
             float bottomW = trackWidth;
 
@@ -4847,47 +9119,52 @@ namespace cPlayer
                     new PointF(bottomLeftX, hitboxY)
                 });
 
-                var oldClip = g.Clip;
-                g.SetClip(path);
-
-                var oldInterp = g.InterpolationMode;
-                var oldPixel = g.PixelOffsetMode;
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-
-                // Source geometry
-                int srcW = trackBmp.Width;
-                int srcH = trackBmp.Height;
-
-                // Draw horizontal strips; IMPORTANT: each strip width matches trapezoid edges at that Y
-                for (int i = 0; i < strips; i++)
+                using (var oldClip = g.Clip)
                 {
-                    float t0 = (float)i / strips;           // 0..1 from horizon->hitbox
-                    float t1 = (float)(i + 1) / strips;
+                    g.SetClip(path);
 
-                    float y0 = horizonY + (spanY * t0);
-                    float y1 = horizonY + (spanY * t1);
-                    float h = Math.Max(1f, y1 - y0);
 
-                    // Compute trapezoid left/right edges at this Y
-                    float leftX = LerpF(topLeftX, bottomLeftX, t0);
-                    float rightX = LerpF(topRightX, bottomRightX, t0);
-                    float w = Math.Max(1f, rightX - leftX);
+                    var oldInterp = g.InterpolationMode;
+                    var oldPixel = g.PixelOffsetMode;
+                    g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-                    // Source slice matching this vertical band
-                    int sy0 = (int)Math.Round(srcH * t0);
-                    int sy1 = (int)Math.Round(srcH * t1);
-                    int sh = Math.Max(1, sy1 - sy0);
+                    // Source geometry
+                    int srcW = trackBmp.Width;
+                    int srcH = trackBmp.Height;
 
-                    var srcRect = new Rectangle(0, sy0, srcW, sh);
-                    var dstRect = new RectangleF(leftX, y0, w, h);
+                    // Draw horizontal strips; IMPORTANT: each strip width matches trapezoid edges at that Y
+                    for (int i = 0; i < strips; i++)
+                    {
+                        float t0 = (float)i / strips;           // 0..1 from horizon->hitbox
+                        float t1 = (float)(i + 1) / strips;
 
-                    g.DrawImage(trackBmp, dstRect, srcRect, GraphicsUnit.Pixel);
+                        float p0 = (float)ProjectHighwayDepth(t0, perspectiveRatio);
+                        float p1 = (float)ProjectHighwayDepth(t1, perspectiveRatio);
+
+                        float y0 = horizonY + (spanY * p0);
+                        float y1 = horizonY + (spanY * p1);
+                        float h = Math.Max(1f, y1 - y0);
+
+                        float leftX = LerpF(topLeftX, bottomLeftX, p0);
+                        float rightX = LerpF(topRightX, bottomRightX, p0);
+                        float w = Math.Max(1f, rightX - leftX);
+
+                        // Source slice matching this vertical band
+                        int sy0 = (int)Math.Round(srcH * t0);
+                        int sy1 = (int)Math.Round(srcH * t1);
+                        int sh = Math.Max(1, sy1 - sy0);
+
+                        var srcRect = new Rectangle(0, sy0, srcW, sh);
+                        var dstRect = new RectangleF(leftX, y0, w, h);
+
+                        g.DrawImage(trackBmp, dstRect, srcRect, GraphicsUnit.Pixel);
+                    }
+
+                    g.InterpolationMode = oldInterp;
+                    g.PixelOffsetMode = oldPixel;
+                    g.Clip = oldClip;
                 }
-
-                g.InterpolationMode = oldInterp;
-                g.PixelOffsetMode = oldPixel;
-                g.Clip = oldClip;
             }
 
             using (var pen = new Pen(Color.FromArgb(60, Color.White), 1f))
@@ -4930,11 +9207,6 @@ namespace cPlayer
 
                 _rbCacheBuildInProgress = true;
             }
-
-            Debug.WriteLine("REBUILDING ROCK BAND STYLE CACHE");
-            Debug.WriteLine("RenderSize: " + renderSize.Width + "x" + renderSize.Height);
-            Debug.WriteLine("Tracks: " + tracks + ", Padding: " + padding + ", TrackWidth: " + trackWidth);
-            Debug.WriteLine("NewKey: " + newKey);
 
             RockBandStyleCacheBuildResult result = null;
 
@@ -5054,8 +9326,6 @@ namespace cPlayer
                     oldAnimatedSolo,
                     oldSoloOverlay,
                     oldFocusOverlay);
-
-                Debug.WriteLine("ROCK BAND STYLE CACHE REBUILD COMPLETE");
             }
             catch (OutOfMemoryException ex)
             {
@@ -5163,12 +9433,12 @@ namespace cPlayer
         }
 
         private void QueueOldRockBandCacheForDisposal(
-    Dictionary<string, Bitmap> oldNormal,
-    Dictionary<string, Bitmap> oldSolo,
-    Dictionary<string, Bitmap[]> oldAnimatedNormal,
-    Dictionary<string, Bitmap[]> oldAnimatedSolo,
-    Dictionary<string, Bitmap> oldSoloOverlay,
-    Dictionary<string, Bitmap> oldFocusOverlay)
+            Dictionary<string, Bitmap> oldNormal,
+            Dictionary<string, Bitmap> oldSolo,
+            Dictionary<string, Bitmap[]> oldAnimatedNormal,
+            Dictionary<string, Bitmap[]> oldAnimatedSolo,
+            Dictionary<string, Bitmap> oldSoloOverlay,
+            Dictionary<string, Bitmap> oldFocusOverlay)
         {
             if (oldNormal == null &&
                 oldSolo == null &&
@@ -5180,137 +9450,25 @@ namespace cPlayer
                 return;
             }
 
-            Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
-                await Task.Delay(250);
-
-                DisposeBitmapDictionary(oldNormal);
-                DisposeBitmapDictionary(oldSolo);
-                DisposeBitmapArrayDictionary(oldAnimatedNormal);
-                DisposeBitmapArrayDictionary(oldAnimatedSolo);
-                DisposeBitmapDictionary(oldSoloOverlay);
-                DisposeBitmapDictionary(oldFocusOverlay);
-
-                Debug.WriteLine("Old Rock Band style cache disposed.");
-
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
-            });
-        }
-
-        private async Task EnsureRockBandStyleCacheAsync1(
-            List<RBLaneLayout> lanes,
-            Size renderSize,
-            int tracks,
-            int padding,
-            int trackWidth)
-        {
-            string newKey = BuildRockBandStyleCacheKey(renderSize, tracks, padding, trackWidth, lanes);
-
-            if (string.Equals(_rbLaneCacheKey, newKey, StringComparison.Ordinal))
-                return;
-
-            Debug.WriteLine("REBUILDING CACHE");
-            if (_rbCacheBuildInProgress)
-            {
-                _rbCacheRebuildRequested = true;
-                return;
-            }
-
-            _rbCacheBuildInProgress = true;
-            _rbLaneCacheKey = newKey;
-
-            try
-            {
-                var lanesSnapshot = lanes.ToList();
-
-                bool chartVerticalSnapshot = doVerticalChart;
-                bool doFocusModeSnapshot = doFocusMode;
-                double highwayAngleFactorSnapshot = HighwayAngleFactor;
-
-                var result = await Task.Run(() =>
+                try
                 {
-                    var normalTemp = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
-                    var soloTemp = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
-                    var animatedNormalTemp = new Dictionary<string, Bitmap[]>(StringComparer.Ordinal);
-                    var animatedSoloTemp = new Dictionary<string, Bitmap[]>(StringComparer.Ordinal);
-                    var soloOverlayTemp = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
-                    var focusOverlayTemp = new Dictionary<string, Bitmap>(StringComparer.Ordinal);
+                    await Task.Delay(250).ConfigureAwait(false);
 
-                    foreach (var lane in lanesSnapshot)
-                    {
-                        normalTemp[lane.Id] = BuildRockBandLaneBitmap(
-                            lane, false, renderSize,
-                            chartVerticalSnapshot,
-                            doFocusModeSnapshot,
-                            highwayAngleFactorSnapshot);
-
-                        soloTemp[lane.Id] = BuildRockBandLaneBitmap(
-                            lane, true, renderSize,
-                            chartVerticalSnapshot,
-                            doFocusModeSnapshot,
-                            highwayAngleFactorSnapshot);
-
-                        animatedNormalTemp[lane.Id] =
-                            BuildAnimatedTrackFillFrames(lane, false, renderSize, 48);
-
-                        animatedSoloTemp[lane.Id] =
-                            BuildAnimatedTrackFillFrames(lane, true, renderSize, 48);
-
-                        soloOverlayTemp[lane.Id] =
-                            BuildFadedSoloOverlayBitmap(lane, renderSize);
-
-                        focusOverlayTemp[lane.Id] =
-                            BuildFadedFocusOverlayBitmap(lane, renderSize);
-                    }
-
-                    return new
-                    {
-                        Normal = normalTemp,
-                        Solo = soloTemp,
-                        AnimatedNormal = animatedNormalTemp,
-                        AnimatedSolo = animatedSoloTemp,
-                        SoloOverlay = soloOverlayTemp,
-                        FocusOverlay = focusOverlayTemp
-                    };
-                }).ConfigureAwait(true);
-
-                var oldNormal = _rbLaneNormalCache;
-                var oldSolo = _rbLaneSoloCache;
-                var oldAnimatedNormal = _rbLaneAnimatedFillNormalCache;
-                var oldAnimatedSolo = _rbLaneAnimatedFillSoloCache;
-                var oldSoloOverlay = _rbLaneSoloOverlayCache;
-                var oldFocusOverlay = _rbLaneFocusOverlayCache;
-
-                lock (_rbCacheLock)
-                {
-                    _rbLaneNormalCache = result.Normal;
-                    _rbLaneSoloCache = result.Solo;
-                    _rbLaneAnimatedFillNormalCache = result.AnimatedNormal;
-                    _rbLaneAnimatedFillSoloCache = result.AnimatedSolo;
-                    _rbLaneSoloOverlayCache = result.SoloOverlay;
-                    _rbLaneFocusOverlayCache = result.FocusOverlay;
+                    DisposeBitmapDictionary(oldNormal);
+                    DisposeBitmapDictionary(oldSolo);
+                    DisposeBitmapArrayDictionary(oldAnimatedNormal);
+                    DisposeBitmapArrayDictionary(oldAnimatedSolo);
+                    DisposeBitmapDictionary(oldSoloOverlay);
+                    DisposeBitmapDictionary(oldFocusOverlay);
                 }
-
-                /*DisposeBitmapDictionary(oldNormal);
-                DisposeBitmapDictionary(oldSolo);
-                DisposeBitmapDictionary(oldSoloOverlay);
-                DisposeBitmapDictionary(oldFocusOverlay);
-                DisposeBitmapArrayDictionary(oldAnimatedNormal);
-                DisposeBitmapArrayDictionary(oldAnimatedSolo);*/
-            }
-            finally
-            {
-                _rbCacheBuildInProgress = false;
-            }
-
-            if (_rbCacheRebuildRequested)
-            {
-                _rbCacheRebuildRequested = false;
-                _rbLaneCacheKey = "";
-                Invalidate();
-            }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        "Rock Band cache disposal: " + ex.ToString());
+                }
+            });
         }
 
         private static void DisposeBitmapDictionary(Dictionary<string, Bitmap> dict)
@@ -5341,16 +9499,20 @@ namespace cPlayer
             int tracks = 0;
 
             bool hasDrums = MIDITools.MIDI_Chart.Drums.ChartedNotes.Any() && doMIDIDrums;
-            bool hasBass = MIDITools.MIDI_Chart.Bass.ChartedNotes.Any() && doMIDIBass;
-            bool hasGuitar = MIDITools.MIDI_Chart.Guitar.ChartedNotes.Any() && doMIDIGuitar;
-            bool hasKeys = MIDITools.MIDI_Chart.Keys.ChartedNotes.Any() && doMIDIKeys;
-            bool hasProKeys = MIDITools.MIDI_Chart.ProKeys.ChartedNotes.Any() && doMIDIProKeys && !hasKeys;
+            bool hasBass = MIDITools.MIDI_Chart.Bass.ChartedNotes.Any() && (doMIDIBass || doMIDIProBass);
+            bool hasGuitar = MIDITools.MIDI_Chart.Guitar.ChartedNotes.Any() && (doMIDIGuitar || doMIDIProGuitar);
+            bool hasKeys = MIDITools.MIDI_Chart.Keys.ChartedNotes.Any() && (doMIDIKeys || doMIDIProKeys);
+            bool hasProKeys = MIDITools.MIDI_Chart.ProKeys.ChartedNotes.Any() && doMIDIProKeys;// && !hasKeys;
+            bool hasProGuitar = !doVerticalChart && MIDITools.MIDI_Chart.ProGuitar.ChartedNotes.Any() && doMIDIProGuitar;
+            bool hasProBass = !doVerticalChart && MIDITools.MIDI_Chart.ProBass.ChartedNotes.Any() && doMIDIProBass;
+            bool hasProRhythm = !doVerticalChart && MIDITools.MIDI_Chart.ProRhythm.ChartedNotes.Any() && doMIDIProKeys;
 
             if (hasDrums) tracks++;
-            if (hasBass) tracks++;
-            if (hasGuitar) tracks++;
-            if (hasKeys) tracks++;
-            else if (hasProKeys) tracks += 2;
+            if (hasBass || hasProBass) tracks++;
+            if (hasGuitar || hasProGuitar) tracks++;
+            if (hasProRhythm) tracks++;
+            if (hasProKeys) tracks += 2;
+            else if (hasKeys) tracks++;
 
             if (tracks == 0)
                 return;
@@ -5370,12 +9532,10 @@ namespace cPlayer
             int startX = (renderSize.Width - totalTracksWidth) / 2;
 
             int track_height = renderSize.Height;
-            int y = 0;
             int lastX = startX;
 
             float hitboxY = track_height - 50f;
-            const float horizonPercent = 0.50f;
-            float horizonY = y + ((hitboxY - y) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
 
             if (!rebuildOnly)
             {
@@ -5395,10 +9555,16 @@ namespace cPlayer
             int guitarX = 0;
             int keysX = 0;
             int proKeysX = 0;
+            int proRhythmX = 0;
 
             var lanes = new List<RBLaneLayout>();
 
-            if (hasBass)
+            if (hasProBass)
+            {
+                bassX = lastX + padding;
+                lastX += track_width + (2 * padding);
+            }
+            else if (hasBass)
             {
                 bassX = lastX + padding;
                 lanes.Add(new RBLaneLayout
@@ -5428,7 +9594,12 @@ namespace cPlayer
                 lastX += track_width + (2 * padding);
             }
 
-            if (hasGuitar)
+            if (hasProGuitar)
+            {
+                guitarX = lastX + padding;
+                lastX += track_width + (2 * padding);
+            }
+            else if (hasGuitar)
             {
                 guitarX = lastX + padding;
                 lanes.Add(new RBLaneLayout
@@ -5441,22 +9612,15 @@ namespace cPlayer
                     Label = "GUITAR"
                 });
                 lastX += track_width + (2 * padding);
+            }            
+
+            if (hasProRhythm)
+            {
+                proRhythmX = lastX + padding;
+                lastX += track_width + (2 * padding);
             }
 
-            if (hasKeys)
-            {
-                keysX = lastX + padding;
-                lanes.Add(new RBLaneLayout
-                {
-                    Id = "Keys",
-                    Track = MIDITools.MIDI_Chart.Keys,
-                    X = keysX,
-                    Width = track_width,
-                    Height = track_height,
-                    Label = "KEYS"
-                });
-            }
-            else if (hasProKeys)
+            if (hasProKeys)
             {
                 proKeysX = lastX + padding;
                 lanes.Add(new RBLaneLayout
@@ -5469,24 +9633,55 @@ namespace cPlayer
                     Label = "PRO KEYS"
                 });
             }
+            else if (hasKeys)
+            {
+                keysX = lastX + padding;
+                lanes.Add(new RBLaneLayout
+                {
+                    Id = "Keys",
+                    Track = MIDITools.MIDI_Chart.Keys,
+                    X = keysX,
+                    Width = track_width,
+                    Height = track_height,
+                    Label = "KEYS"
+                });
+            }            
 
             if (rebuildOnly)
             {
                 await EnsureRockBandStyleCacheAsync(lanes, renderSize, tracks, padding, track_width).ConfigureAwait(true);
                 return;
             }
-            _ = EnsureRockBandStyleCacheAsync(lanes, renderSize, tracks, padding, track_width);
+            _ = EnsureRockBandStyleCacheAsync(
+                lanes, renderSize, tracks, padding, track_width);
+
+            var requiredKey = BuildRockBandStyleCacheKey(
+                renderSize, tracks, padding, track_width, lanes);
+
+            // Wait until the correct highway layout is available.
+            if (!string.Equals(_rbLaneCacheKey, requiredKey,
+                StringComparison.Ordinal))
+            {
+                return;
+            }
 
             for (int i = 0; i < lanes.Count; i++)
             {
                 var lane = lanes[i];
                 bool isSolo = IsTrackSolo(lane.Track);
 
-                var frames = isSolo
-                    ? _rbLaneAnimatedFillSoloCache[lane.Id]
-                    : _rbLaneAnimatedFillNormalCache[lane.Id];
+                var cache = isSolo
+                ? _rbLaneAnimatedFillSoloCache
+                : _rbLaneAnimatedFillNormalCache;
 
-                UpdateTrackAnimationBeatMarkerSynced(frames.Length, GetCorrectedTime());
+                if (!cache.TryGetValue(lane.Id, out var frames) ||
+                    frames == null || frames.Length == 0)
+                {
+                    continue;
+                }
+
+                UpdateTrackAnimationBeatMarkerSynced(
+                    frames.Length, GetCorrectedTime());
 
                 float trapezoidBottom = lane.Id == "ProKeys" ? hitboxY : hitboxY + 20f;
                 if (doFocusMode)
@@ -5552,7 +9747,17 @@ namespace cPlayer
                 }
             }
 
-            if (hasBass)
+
+            if (hasProBass)
+            {
+                DrawProInstrumentNotesRB(
+                    graphics,
+                    MIDITools.MIDI_Chart.ProBass,
+                    startingPosition,
+                    bassX,
+                    track_width);
+            }
+            else if (hasBass)
             {
                 if (doVerticalChart)
                 {
@@ -5566,7 +9771,16 @@ namespace cPlayer
                 }
             }
 
-            if (hasGuitar)
+            if (hasProGuitar)
+            {
+                DrawProInstrumentNotesRB(
+                    graphics,
+                    MIDITools.MIDI_Chart.ProGuitar,
+                    startingPosition,
+                    guitarX,
+                    track_width);
+            }
+            else if (hasGuitar)
             {
                 if (doVerticalChart)
                 {
@@ -5578,20 +9792,16 @@ namespace cPlayer
                     DrawFillsRB(graphics, MIDITools.MIDI_Chart.Guitar, startingPosition, guitarX, track_width);
                     DrawFiveLaneNotesRB(graphics, MIDITools.MIDI_Chart.Guitar, startingPosition, guitarX, track_width);
                 }
-            }
+            }            
 
-            if (hasKeys)
+            if (hasProRhythm)
             {
-                if (doVerticalChart)
-                {
-                    DrawFills(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
-                    DrawFiveLaneNotes(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
-                }
-                else
-                {
-                    DrawFillsRB(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
-                    DrawFiveLaneNotesRB(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
-                }
+                DrawProInstrumentNotesRB(
+                    graphics,
+                    MIDITools.MIDI_Chart.ProRhythm,
+                    startingPosition,
+                    proRhythmX,
+                    track_width);
             }
 
             if (hasProKeys)
@@ -5607,6 +9817,19 @@ namespace cPlayer
                     DrawProKeysNotesRB(graphics, startingPosition, proKeysX, track_width * 2);
                 }
             }
+            else if (hasKeys)
+            {
+                if (doVerticalChart)
+                {
+                    DrawFills(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
+                    DrawFiveLaneNotes(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
+                }
+                else
+                {
+                    DrawFillsRB(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
+                    DrawFiveLaneNotesRB(graphics, MIDITools.MIDI_Chart.Keys, startingPosition, keysX, track_width);
+                }
+            }            
 
             bool solo = doMIDIVocals &&
                         MIDITools.MIDI_Chart.Vocals.Solos != null &&
@@ -5625,7 +9848,7 @@ namespace cPlayer
             _stageKitTriggeredKickTicks.Clear();
             _lastKickStrobeTime = -999;
         }
-
+     
         private void DrawTrackPerspectiveTrapezoidSoloFaded(
             Graphics g,
             Image soloBmp,
@@ -5670,7 +9893,7 @@ namespace cPlayer
             }
         }
 
-        private void DrawWaitTimeTextRB(Graphics graphics, List<MIDINote> notes, float horizonY, float hitboxY, float trackCenterX, string text)
+        private void DrawWaitTimeTextRB(Graphics graphics, float horizonY, float hitboxY, float trackCenterX, string text)
         {
             float y = horizonY;
 
@@ -5696,33 +9919,81 @@ namespace cPlayer
             }
         }
 
-        private void DrawWaitTimeRB(Graphics graphics, List<MIDINote> notes, float horizonY, float hitboxY, float trackCenterX)
+        private void DrawWaitTimeRB(
+            Graphics graphics,
+            List<MIDINote> notes,
+            float horizonY,
+            float hitboxY,
+            float trackCenterX)
         {
-            var time = GetCorrectedTime();
+            DrawWaitTimeRBCore(
+                graphics, notes,
+                n => n.NoteStart,
+                n => n.NoteEnd,
+                horizonY, hitboxY, trackCenterX);
+        }
 
-            // If a sustain is currently active, don't start counting from "now".
-            // Start counting after the current sustained note ends.
-            var activeNote = notes
-                .Where(n => n.NoteStart <= time && n.NoteEnd > time)
-                .OrderByDescending(n => n.NoteEnd)
-                .FirstOrDefault();
+        private void DrawWaitTimeRB(
+            Graphics graphics,
+            List<ProInstrumentNote> notes,
+            float horizonY,
+            float hitboxY,
+            float trackCenterX)
+        {
+            DrawWaitTimeRBCore(
+                graphics,
+                notes.Where(n => !n.IsGhost),
+                n => n.NoteStart,
+                n => n.NoteEnd,
+                horizonY, hitboxY, trackCenterX);
+        }
 
-            double occupiedUntil = activeNote != null ? activeNote.NoteEnd : time;
+        private void DrawWaitTimeRBCore<T>(
+            Graphics graphics,
+            IEnumerable<T> notes,
+            Func<T, double> getStart,
+            Func<T, double> getEnd,
+            float horizonY,
+            float hitboxY,
+            float trackCenterX)
+        {
+            double time = GetCorrectedTime();
+            double occupiedUntil = time;
 
-            var nextNote = notes
-                .Where(n => n.NoteStart > occupiedUntil)
-                .OrderBy(n => n.NoteStart)
-                .FirstOrDefault();
+            // Find the end of the longest currently active note.
+            foreach (var note in notes)
+            {
+                double start = getStart(note);
+                double end = getEnd(note);
 
-            if (nextNote == null)
+                if (start <= time && end > occupiedUntil)
+                    occupiedUntil = end;
+            }
+
+            // Find the next note after the occupied interval.
+            double nextStart = double.PositiveInfinity;
+
+            foreach (var note in notes)
+            {
+                double start = getStart(note);
+
+                if (start > occupiedUntil && start < nextStart)
+                    nextStart = start;
+            }
+
+            if (double.IsPositiveInfinity(nextStart))
                 return;
 
-            var wait = nextNote.NoteStart - occupiedUntil;
+            double wait = nextStart - occupiedUntil;
 
             if (wait > 5.0)
             {
-                string text = wait.ToString("0");
-                DrawWaitTimeTextRB(graphics, notes, horizonY, hitboxY, trackCenterX, text);
+                DrawWaitTimeTextRB(
+                    graphics,
+                    horizonY,
+                    hitboxY,
+                    trackCenterX,
+                    wait.ToString("0"));
             }
         }
 
@@ -6229,8 +10500,103 @@ namespace cPlayer
             return Math.Max(0.90, Math.Min(6.0, secondsPerBeat * visibleBeats));
         }
 
-        private void DrawNotes(Graphics graphics, MIDITrack track, int track_height, int track_y, bool drums, int harm, out int LastPlayedIndex)
+        private readonly Dictionary<Image, Bitmap> _cachedVocalNeedles =
+    new Dictionary<Image, Bitmap>();
+
+        private readonly Dictionary<Size, Bitmap> _cachedVocalGlows =
+            new Dictionary<Size, Bitmap>();
+
+        private Image _vocalGlowSource;
+
+        private Bitmap CreateScaledPArgbImage(
+            Image source, int width, int height)
         {
+            var bitmap = new Bitmap(
+                width, height,
+                PixelFormat.Format32bppPArgb);
+
+            try
+            {
+                using (var g = Graphics.FromImage(bitmap))
+                {
+                    g.Clear(Color.Transparent);
+
+                    g.CompositingMode =
+                        CompositingMode.SourceCopy;
+
+                    g.InterpolationMode =
+                        InterpolationMode.HighQualityBicubic;
+
+                    g.PixelOffsetMode =
+                        PixelOffsetMode.HighQuality;
+
+                    g.DrawImage(
+                        source,
+                        new Rectangle(0, 0, width, height),
+                        0, 0,
+                        source.Width, source.Height,
+                        GraphicsUnit.Pixel);
+                }
+
+                return bitmap;
+            }
+            catch
+            {
+                bitmap.Dispose();
+                throw;
+            }
+        }
+
+        private Bitmap GetCachedVocalNeedle(Image needle)
+        {
+            Bitmap cached;
+
+            if (_cachedVocalNeedles.TryGetValue(
+                needle, out cached))
+            {
+                return cached;
+            }
+
+            int width = Math.Max(1,
+                (int)Math.Round(needle.Width * 0.25f));
+
+            int height = Math.Max(1,
+                (int)Math.Round(needle.Height * 0.25f));
+
+            cached = CreateScaledPArgbImage(
+                needle, width, height);
+
+            _cachedVocalNeedles.Add(needle, cached);
+
+            return cached;
+        }
+
+        private Bitmap GetCachedVocalGlow(
+            int width, int height)
+        {
+            var size = new Size(width, height);
+
+            Bitmap cached;
+
+            if (_cachedVocalGlows.TryGetValue(
+                size, out cached))
+            {
+                return cached;
+            }
+
+            if (_vocalGlowSource == null)
+                _vocalGlowSource = Resources.glow3;
+
+            cached = CreateScaledPArgbImage(
+                _vocalGlowSource, width, height);
+
+            _cachedVocalGlows.Add(size, cached);
+
+            return cached;
+        }
+
+        private void DrawNotes(Graphics graphics, MIDITrack track, int track_height, int track_y, bool drums, int harm, out int LastPlayedIndex)
+        {      
             LastPlayedIndex = track.ActiveIndex;
 
             double correctedTime = GetCorrectedTime();
@@ -6270,7 +10636,12 @@ namespace cPlayer
                 case "Harm1":
                 case "Harm2":
                 case "Harm3":
-                    if (doMIDINoVocals) return;
+                    if (doMIDINoVocals)
+                    {
+                        graphics.SmoothingMode = oldSmoothingMode;
+                        graphics.CompositingQuality = oldCompositingQuality;
+                        return;
+                    }
                     window = GetVocalScrollWindow();
                     //window = PlaybackWindowRBVocals * (rbKaraoke && PlayingSong.BPM > 80.0 ? 80.0 / PlayingSong.BPM : 1.0);
                     break;
@@ -6317,7 +10688,7 @@ namespace cPlayer
                         lyricList = AsLyricList(MIDITools.LyricsHarm3.Lyrics);
                         break;
                 }
-            }
+            }            
 
             for (int z = startIndex; z < noteCount; z++)
             {
@@ -6369,11 +10740,7 @@ namespace cPlayer
                             note.NoteColor = GetNoteColor(note.NoteNumber, drums);
                             break;
                     }
-                }
-
-                double note_width = (note.NoteLength / (PlayingSong.Length / 1000.0)) * renderSize.Width;
-                if (note_width < 1.0)
-                    note_width = 1.0;
+                }                               
 
                 float x = (float)((note.NoteStart - correctedTime) / window * renderSize.Width / 1.33f);
 
@@ -6404,6 +10771,7 @@ namespace cPlayer
                     double width = 0;
 
                     string lyricText = FindLyricTextAtStart(lyricList, note.NoteStart);
+                    
                     bool isUnpitched = !string.IsNullOrEmpty(lyricText) && (lyricText.Trim().EndsWith("#") || lyricText.Trim().EndsWith("^"));
 
                     if (specialChartMode)
@@ -6505,7 +10873,7 @@ namespace cPlayer
                     {
                         var nextNote = notes[z + 1];
                         string nextLyricText = FindLyricTextAtStart(lyricList, nextNote.NoteStart);
-
+                        
                         if (!string.IsNullOrEmpty(nextLyricText) && nextLyricText.Replace("-", "").Replace("$", "").Trim() == "+")
                         {
                             float x3 = (float)((nextNote.NoteStart - correctedTime) / window * (renderSize.Width - hitboxWidth) + hitboxWidth);
@@ -6603,9 +10971,11 @@ namespace cPlayer
                 }
             }
 
-            if (drawNeedle && (doRockBandChart || doVerticalChart || doRockBandKaraoke))
+            if (drawNeedle && (doRockBandChart ||
+                doVerticalChart || doRockBandKaraoke))
             {
                 var needle = needleHarm1;
+
                 if (trackName == "Harm2")
                 {
                     needle = needleHarm2;
@@ -6615,16 +10985,54 @@ namespace cPlayer
                     needle = needleHarm3;
                 }
 
-                float needleHeight = needle.Height * 0.25f;
-                float needleWidth = needle.Width * 0.25f;
-                float needleX = HitboxVocalsX + (bmpHitboxVocals.Width / 2) - needleWidth;
+                var cachedNeedle = GetCachedVocalNeedle(needle);
 
-                graphics.DrawImage(Resources.glow3, HitboxVocalsX - (needleWidth * 5f), needleY - (needleUnpitched ? 0 : needleAdjustedHeight), needleWidth * 5f, needleHeight);
-                graphics.DrawImage(needle, needleX, needleY - (needleUnpitched ? 0 : needleAdjustedHeight), needleWidth, needleHeight);
+                int glowWidth = Math.Max(1,
+                    (int)Math.Round(needle.Width * 0.25f * 5f));
+
+                var cachedGlow = GetCachedVocalGlow(
+                    glowWidth, cachedNeedle.Height);
+
+                int needleX = HitboxVocalsX +
+                    (bmpHitboxVocals.Width / 2) -
+                    cachedNeedle.Width;
+
+                int drawY = (int)Math.Round(
+                    needleY -
+                    (needleUnpitched ? 0 : needleAdjustedHeight));
+
+                graphics.DrawImageUnscaled(
+                    cachedGlow,
+                    HitboxVocalsX - glowWidth,
+                    drawY);
+
+                graphics.DrawImageUnscaled(
+                    cachedNeedle,
+                    needleX,
+                    drawY);
             }
 
             graphics.SmoothingMode = oldSmoothingMode;
             graphics.CompositingQuality = oldCompositingQuality;
+        }
+
+        private void DisposeVocalImageCache()
+        {
+            foreach (var bitmap in _cachedVocalNeedles.Values)
+            {
+                bitmap.Dispose();
+            }
+
+            _cachedVocalNeedles.Clear();
+
+            foreach (var bitmap in _cachedVocalGlows.Values)
+            {
+                bitmap.Dispose();
+            }
+
+            _cachedVocalGlows.Clear();
+
+            _vocalGlowSource = null;
         }
 
         private Color GetNoteColor(int note_number, bool drums = false)
@@ -6813,47 +11221,16 @@ namespace cPlayer
 
         private void doSongPlayback()
         {
-            if (lstPlaylist.SelectedItems.Count != 1 || (GIFOverlay != null && !AlreadyTried)) return;
-            if (songPreparer.IsBusy) return;
+            if (lstPlaylist.SelectedItems.Count != 1 ||
+                GIFOverlay != null ||
+                songPreparer.IsBusy)
+            {
+                return;
+            }
+
             randomizeBackgroundImage();
+
             doSongPreparer();
-        }
-
-        private void MoveSongFiles()
-        {
-            if (yarg.Checked || fortNite.Checked || guitarHero.Checked)
-            {
-                CurrentSongArt = File.Exists(NextSongArtPNG) ? NextSongArtPNG : NextSongArtJPG;
-                CurrentSongMIDI = NextSongMIDI;
-                CurrentSongArtBlurred = NextSongArtBlurred;
-                nautilus.PlayingSongOggData = nautilus.NextSongOggData;
-                nautilus.NextSongOggData = new byte[0];
-                nautilus.ReleaseStreamHandle(true);
-                CurrentSongAudio = nautilus.PlayingSongOggData;
-                return;
-            }
-            else
-            {
-                Tools.DeleteFile(CurrentSongArt);//delete left over from old song if this song doesn't have album art
-                Tools.MoveFile(NextSongArtPNG, CurrentSongArt);
-                Tools.DeleteFile(CurrentSongArtBlurred);
-                Tools.MoveFile(NextSongArtBlurred, CurrentSongArtBlurred);
-            }
-
-            if (nautilus.NextSongOggData != null && nautilus.NextSongOggData.Length > 0)
-            {
-                nautilus.PlayingSongOggData = nautilus.NextSongOggData;
-                nautilus.NextSongOggData = new byte[0];
-                nautilus.ReleaseStreamHandle(true);
-            }
-            if (wii.Checked)
-            {
-                CurrentSongMIDI = NextSongMIDI;
-                CurrentSongAudio = nautilus.PlayingSongOggData;
-                return;
-            }
-            Tools.MoveFile(NextSongMIDI, CurrentSongMIDI);
-            CurrentSongAudio = nautilus.PlayingSongOggData;
         }
 
         private void removeToolStripMenuItem_Click(object sender, EventArgs e)
@@ -6881,7 +11258,7 @@ namespace cPlayer
                 StaticPlaylist.Remove(song);
             }
             txtSearch.Text = strSearchPlaylist;
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
             if (lstPlaylist.Items.Count > 0)
             {
                 if (savedIndex > lstPlaylist.Items.Count - indexes.Count)
@@ -6905,7 +11282,8 @@ namespace cPlayer
                 }
                 lstPlaylist.EnsureVisible(lstPlaylist.SelectedIndices[0]);
             }
-            GetNextSong();
+            RefreshUpcomingSong();
+
             UpdateHighlights();
             MarkAsModified();
         }
@@ -6920,7 +11298,7 @@ namespace cPlayer
             return string.IsNullOrEmpty(input) ? "" : (input.Replace("(RB3 version)", "").Replace("(2x Bass Pedal)", "").Replace("(Rhythm Version)", "").Replace("(Rhythm version)", "").Replace("featuring ", "ft. ").Replace("feat. ", "ft. ").Replace(" feat ", " ft. ").Replace("(feat ", ")ft. ")).Trim();
         }
 
-        public void ReloadPlaylist(IList<Song> playlist, bool update = true, bool search = true, bool doExtract = true)
+        public void ReloadPlaylist(IList<Song> playlist, bool update = true, bool search = true)
         {
             lstPlaylist.Items.Clear();
             lstPlaylist.Refresh();
@@ -7088,13 +11466,10 @@ namespace cPlayer
                 }
                 lstPlaylist.Items[ind].Selected = true;
                 lstPlaylist.Items[ind].Focused = true;
-                lstPlaylist.EnsureVisible(ind);
-                if (doExtract)
-                {
-                    GetNextSong();
-                }
+                lstPlaylist.EnsureVisible(ind);                
             }
 
+            RefreshUpcomingSong();
             var msg = "Loaded " + itemCount + (itemCount == 1 ? " song" : " songs");
             if (!update) return;
             ShowUpdate(msg);
@@ -7116,6 +11491,7 @@ namespace cPlayer
                 lstPlaylist.Items.Insert(index, item);
             }
             MarkAsModified();
+            RefreshUpcomingSong();
         }
 
         private void moveDownToolStripMenuItem_Click(object sender, EventArgs e)
@@ -7134,6 +11510,7 @@ namespace cPlayer
                 lstPlaylist.Items.Insert(index, item);
             }
             MarkAsModified();
+            RefreshUpcomingSong();
         }
 
         private void playNextToolStripMenuItem_Click(object sender, EventArgs e)
@@ -7154,58 +11531,41 @@ namespace cPlayer
                 picShuffle_MouseClick(null, null);
             }
             MarkAsModified();
+            RefreshUpcomingSong();
         }
 
         private void GetNextSong()
         {
-            if (lstPlaylist.Items.Count == 0) return;
-            var itemCount = lstPlaylist.Items.Count;
-            if (picShuffle.Tag.ToString() == "shuffle" && itemCount > 1)
+            if (lstPlaylist.Items.Count == 0 ||
+                PlayingSong == null ||
+                songPreparer.IsBusy ||
+                advancingPreparedSong)
             {
-                DoShuffleSongs();
-                PlaybackTimer.Enabled = false;
                 return;
             }
-            else if (PlayingSong != null)
+
+            var itemCount = lstPlaylist.Items.Count;
+
+            if (picShuffle.Tag.ToString() == "shuffle" &&
+                itemCount > 1)
             {
-                if (lstPlaylist.SelectedIndices.Count <= 0)
-                {
-                    NextSongIndex = PlayingSong.Index;
-                }
-                else if (PlayingSong.Index + 1 == itemCount)
-                {
-                    NextSongIndex = 0;
-                }
-                else
-                {
-                    NextSongIndex = PlayingSong.Index + 1;
-                }
+                DoShuffleSongs();
+                return;
             }
-            else
-            {
-                NextSongIndex = 0;
-            }
-            if (NextSongIndex >= itemCount)
-            {
-                NextSongIndex = itemCount - 1;
-            }
-            if (PlayingSong == null || NextSongIndex == PlayingSong.Index) return;
-            var index = Convert.ToInt16(lstPlaylist.Items[NextSongIndex].SubItems[0].Text) - 1;
-            NextSong = Playlist[index];
-            if (songExtractor.IsBusy) return;
-            Tools.DeleteFile(NextSongArtBlurred);
-            if (xbox360.Checked)
-            {
-                Tools.DeleteFile(NextSongArtPNG);
-                Tools.DeleteFile(NextSongMIDI);
-            }
-            else if (pS3.Checked)
-            {
-                Tools.DeleteFile(NextSongMIDI);
-            }
-            StopAllVideoPlayback();
-            InitiateGIFOverlay();
-            songExtractor.RunWorkerAsync();
+
+            NextSongIndex = (PlayingSong.Index + 1) % itemCount;
+
+            if (NextSongIndex == PlayingSong.Index)
+                return;
+
+            lstPlaylist.SelectedIndices.Clear();
+
+            lstPlaylist.Items[NextSongIndex].Selected = true;
+            lstPlaylist.Items[NextSongIndex].Focused = true;
+
+            lstPlaylist.EnsureVisible(NextSongIndex);
+
+            doSongPlayback();
         }
 
         private void saveCurrentPlaylist_Click(object sender, EventArgs e)
@@ -7268,7 +11628,8 @@ namespace cPlayer
                     sw.Write(song.AudioDelay + "\t");
                     sw.Write(song.Languages + "\t");
                     sw.Write(song.VocalParts.ToString(CultureInfo.InvariantCulture) + "\t");
-                    sw.Write(song.AudioOffset);
+                    sw.Write(song.AudioOffset + "\t");
+                    sw.Write(song.isSoundSystem);
                 }
             }
             UpdateRecentPlaylists(PlaylistPath);
@@ -7345,6 +11706,9 @@ namespace cPlayer
                         case "ps3":
                             pS3.PerformClick();
                             break;
+                        case "ps4":
+                            rb4PS4.PerformClick();
+                            break;
                         case "yarg":
                             yarg.PerformClick();
                             break;
@@ -7363,6 +11727,18 @@ namespace cPlayer
                         case "powergig":
                             powerGig.PerformClick();
                             break;
+                        case "guitarpraise":
+                            guitarPraise.PerformClick();
+                            break;
+                        case "ultrastar":
+                            ultraStarDeluxe.PerformClick();
+                            break;
+                        case "rockrevolution":
+                            rockRevolution.PerformClick();
+                            break;
+                        case "karaoke":
+                            karaokeMP3G.PerformClick();
+                            break;
                     }
                     PlaylistPath = path;
                 }
@@ -7371,6 +11747,8 @@ namespace cPlayer
                 StaticPlaylist = new List<Song>();
                 ClearAll();
                 PlayingSong = null;
+                playbackQueue.Reset();
+                queuedSong = null;
                 lstPlaylist.Items.Clear();
                 lstPlaylist.Refresh();
                 if (MIDITools.PhrasesVocals != null)
@@ -7419,12 +11797,13 @@ namespace cPlayer
                             isRhythmOnKeys = song_info.Count() >= 25 && song_info[23].Contains("True"),
                             hasProKeys = song_info.Count() >= 25 && song_info[24].Contains("True"),
                             //v2.1.1 added Phase Shift Delay
-                            AudioDelay = song_info.Count() >= 26 ? Convert.ToInt16(song_info[25]) : 0,
+                            AudioDelay = song_info.Length >= 26 && int.TryParse(song_info[25], out int delay) ? delay : 0,
                             //v2.1.2 added Languages and VocalParts                            
                             Languages = song_info.Count() >= 27 ? song_info[26].Replace(";Language(s)", "").Replace(",", "") : "Unknown",
                             VocalParts = song_info.Count() >= 28 ? Convert.ToInt16(song_info[27]) : -1,
-                            //v6.1.1 added Audio Offset
-                            AudioOffset = song_info.Count() >= 29 ? Convert.ToInt16(song_info[28]) : 0
+                            //v6.2.0 added Audio Offset and IsSoundSystem bool
+                            AudioOffset = song_info.Length >= 29 && int.TryParse(song_info[28], out int offset) ? offset : 0,
+                            isSoundSystem = song_info.Count() >= 30 && song_info[29].Contains("True"),
                         };
                         playlistInfoCount = song_info.Count();
                         if (File.Exists(song.Location))
@@ -7435,7 +11814,19 @@ namespace cPlayer
                     catch
                     {
                         error = true;
-                    }
+                    }                    
+                }
+                switch (console)
+                {
+                    case "rocksmith":
+                    case "bandfuse":
+                        doMIDIProBass = true;
+                        doMIDIProGuitar = true;
+                        doMIDIProKeys = true; //for rhythm
+                        doMIDIBass = false;
+                        doMIDIGuitar = false;
+                        doMIDIKeys = false;
+                        break;
                 }
             }
             catch (Exception ex)
@@ -7484,7 +11875,7 @@ namespace cPlayer
             StaticPlaylist = Playlist;
             ActiveSong = null;
             AnalyzePlaylist(Playlist);
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
             Text = string.IsNullOrEmpty(PlaylistName) ? AppName : AppName + " - " + PlaylistName;
             if (showWait)
             {
@@ -7503,13 +11894,75 @@ namespace cPlayer
                     return;
                 }
             }
-            if (lstPlaylist.Items.Count == 0 || songExtractor.IsBusy || !autoPlay.Checked) return;
+            if (lstPlaylist.Items.Count == 0 || !autoPlay.Checked) return;
             if (autoPlay.Checked && picShuffle.Tag.ToString() == "shuffle")
             {
                 lstPlaylist.Items[0].Selected = false;
                 lstPlaylist.Items[ShuffleSongs()].Selected = true;
             }
             doSongPlayback();
+        }
+
+        private void ScanSong(string input, bool message)
+        {
+            if (xbox360.Checked)
+                LoadCON(input, message);
+
+            else if (pS3.Checked || wii.Checked)
+                ScanRockBandFolder(input, message, wii.Checked);
+
+            else if (rb4PS4.Checked)
+                LoadPS4Files(input, message);
+
+            else if (yarg.Checked || fortNite.Checked)
+                ScanIniOrDtaSong(input, message);
+
+            else if (rockSmith.Checked)
+                LoadPSARC(input, message);
+
+            else if (guitarHero.Checked)
+                LoadGHWT(input, message);
+
+            else if (powerGig.Checked)
+                ExtractXMA(input, message);
+
+            else if (rockRevolution.Checked)
+                LoadRockRevolution(input, message);
+
+            else if (guitarPraise.Checked)
+                LoadGuitarPraise(input, message);
+
+            else if (ultraStarDeluxe.Checked)
+                LoadUltraStar(input, message);
+
+            else if (bandFuse.Checked)
+                ExtractBandFuse(input, message);
+
+            else if (karaokeMP3G.Checked)
+                LoadKaraoke(input, message);
+        }
+
+        private static IEnumerable<string> GetKaraokeCandidates(
+        IEnumerable<string> files,
+        bool allowMP3)
+        {
+            return files
+                .Where(file =>
+                {
+                    string extension =
+                        Path.GetExtension(file).ToLowerInvariant();
+
+                    return extension == ".zip" ||
+                           extension == ".cdg" ||
+                           (allowMP3 && extension == ".mp3");
+                })
+                .Select(file =>
+                    Path.GetExtension(file).Equals(
+                        ".mp3", StringComparison.OrdinalIgnoreCase)
+                        ? Path.ChangeExtension(file, ".cdg")
+                        : file)
+                .Where(File.Exists)
+                .Distinct(StringComparer.OrdinalIgnoreCase);
         }
 
         private void AnalyzePlaylist(List<Song> playlist)
@@ -7574,7 +12027,7 @@ namespace cPlayer
             pic1970s.Cursor = enable1970s ? Cursors.Hand : Cursors.No;
 
             //pic1960s.Image = enable1960s ? Resources._1960s_enabled : Resources._1960s_disabled;
-            pic1960s.Cursor = enable1960s ? Cursors.Hand : Cursors.Default;
+            pic1960s.Cursor = enable1960s ? Cursors.Hand : Cursors.No;
 
             //picOldies.Image = enableOldies ? Resources.oldies_enabled : Resources.oldies_disabled;
             picOldies.Cursor = enableOldies ? Cursors.Hand : Cursors.No;
@@ -7727,7 +12180,6 @@ namespace cPlayer
                     WriteSetting("UseAnimatedBackground2", doAnimatedBackground2);
 
                     WriteSetting("SkipIntroOutroSilence", skipIntroOutroSilence.Checked);
-                    WriteSetting("SilenceThreshold", SilenceThreshold);
                     WriteSetting("FadeInLength", FadeLength);
 
                     WriteColorSetting("KaraokeModeBackground", KaraokeModeBackgroundColor);
@@ -7751,6 +12203,8 @@ namespace cPlayer
                     WriteSetting("UploadtoImgur", uploadScreenshots.Checked);
 
                     WriteSetting("StartMaximized", WindowState == FormWindowState.Maximized);
+
+                    WriteSetting("HighwayAngleFactor", HighwayAngleFactor);
                 }
             }
             catch (Exception ex)
@@ -7922,6 +12376,10 @@ namespace cPlayer
                 fortNite.Checked = false;
                 powerGig.Checked = false;
                 bandFuse.Checked = false;
+                guitarPraise.Checked = false;
+                ultraStarDeluxe.Checked = false;
+                rockRevolution.Checked = false;
+                karaokeMP3G.Checked = false;
 
                 ApplyConsoleFromConfig();
 
@@ -7987,7 +12445,6 @@ namespace cPlayer
                 doMIDIHarm1onVocals = GetBool(cfg, "UseHarm1ColorOnVocals", doMIDIHarm1onVocals);
 
                 skipIntroOutroSilence.Checked = GetBool(cfg, "SkipIntroOutroSilence", skipIntroOutroSilence.Checked);
-                SilenceThreshold = GetFloat(cfg, "SilenceThreshold", SilenceThreshold);
                 FadeLength = GetDouble(cfg, "FadeInLength", FadeLength);
 
                 KaraokeModeBackgroundColor = GetColor(cfg, "KaraokeModeBackground", KaraokeModeBackgroundColor);
@@ -8028,6 +12485,31 @@ namespace cPlayer
                 doMIDIHarmonies = GetBool(cfg, "DoMIDIHarmonies", doMIDIHarmonies);
                 doAnimatedSpectrum = GetBool(cfg, "DoAnimSpectrum", doAnimatedSpectrum);
                 doSpectrumColors = GetBool(cfg, "DoSpectrumColors", doSpectrumColors);
+
+                HighwayAngleFactor = GetFloat(cfg, "HighwayAngleFactor", HighwayAngleFactor);
+
+                switch (HighwayAngleFactor)
+                {
+                    case 0.45f:
+                        default045ToolStripMenuItem.Checked = true;
+                        break;
+                    case 0.35f:
+                        longer035fToolStripMenuItem.Checked = true;
+                        break;
+                    case 0.40f:
+                        long040fToolStripMenuItem.Checked = true;
+                        break;
+                    case 0.50f:
+                        short050fToolStripMenuItem.Checked = true;
+                        break;
+                    case 0.55f:
+                        shorter055fToolStripMenuItem.Checked = true;
+                        break;
+                    default: //other manually entered value
+                        MessageBox.Show("I see what you did there - manually changing the stored value of the HighwayAngleFactor variable\n" +
+                            "I'm not mad though. Experiment. Have fun.\n-Nemo", "Visualizer", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        break;
+                }
 
                 NormalizeBackgroundModeSettings();
             }
@@ -8102,7 +12584,7 @@ namespace cPlayer
 
                 case "yarg":
                     yarg.Checked = true;
-                    consoleToolStripMenuItem.Text = "Game | Console: YARG / Clone Hero / Fret Smasher | PC";
+                    consoleToolStripMenuItem.Text = "Game | Console: YARG / Clone Hero / Sound System | PC";
                     break;
 
                 case "rocksmith":
@@ -8129,6 +12611,26 @@ namespace cPlayer
                     powerGig.Checked = true;
                     consoleToolStripMenuItem.Text = "Game | Console: Power Gig | PC";
                     break;
+
+                case "guitarpraise":
+                    guitarPraise.Checked = true;
+                    consoleToolStripMenuItem.Text = "Game | Console: Guitar Praise | PC";
+                    break;
+
+                case "rockrevolution":
+                    rockRevolution.Checked = true;
+                    consoleToolStripMenuItem.Text = "Game | Console: Rock Revolution | Xbox 360";
+                    break;
+
+                case "ultrastar":
+                    ultraStarDeluxe.Checked = true;
+                    consoleToolStripMenuItem.Text = "Game | Console: UltraStar Deluxe | PC";
+                    break;
+
+                case "karaoke":
+                    karaokeMP3G.Checked = true;
+                    consoleToolStripMenuItem.Text = "Game | Console: Karaoke (MP3+G) | PC";
+                    break;
             }
 
             sendToFileAnalyzer.Enabled = enabled;
@@ -8139,10 +12641,9 @@ namespace cPlayer
         private void aboutToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var version = GetAppVersion();
-            var message = AppName + " - The Rhythm Game Music Player\nVersion: " + version + "\n© Nemo's Nautilus, 2014-2026\n\n";
-            var credits = Tools.ReadHelpFile("credits");
+            var message = AppName + " - The Rhythm Game Music Player\nVersion: " + version + "\n© Nemo's Nautilus, 2014-2026\n\n";            
             videoOverlay.TopMost = false;
-            MessageBox.Show(message + credits + "\n\n***Just For Fun***", "About", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(message + "***Just For Fun***", "About", MessageBoxButtons.OK, MessageBoxIcon.Information);
             videoOverlay.TopMost = true;
         }
 
@@ -8154,25 +12655,53 @@ namespace cPlayer
         private void markAsUnplayed_Click(object sender, EventArgs e)
         {
             var indexes = lstPlaylist.SelectedIndices;
+
             foreach (int index in indexes)
             {
-                lstPlaylist.Items[index].Tag = 0;
-                lstPlaylist.Items[index].BackColor = Color.Black;
-                lstPlaylist.Items[index].ForeColor = Color.White;
+                var item = lstPlaylist.Items[index];
+
+                item.Tag = 0;
+                item.BackColor = Color.Black;
+                item.ForeColor = Color.White;
+
+                int songIndex;
+
+                if (int.TryParse(item.SubItems[0].Text, out songIndex) &&
+                    songIndex > 0 &&
+                    songIndex <= Playlist.Count)
+                {
+                    playbackQueue.SetPlayed(
+                        Playlist[songIndex - 1], false);
+                }
             }
-            GetNextSong();
+
+            RefreshUpcomingSong();
         }
 
         private void markAsPlayed_Click(object sender, EventArgs e)
         {
             var indexes = lstPlaylist.SelectedIndices;
+
             foreach (int index in indexes)
             {
-                lstPlaylist.Items[index].Tag = 1;
-                lstPlaylist.Items[index].BackColor = Color.Black;
-                lstPlaylist.Items[index].ForeColor = Color.Gray;
+                var item = lstPlaylist.Items[index];
+
+                item.Tag = 1;
+                item.BackColor = Color.Black;
+                item.ForeColor = Color.Gray;
+
+                int songIndex;
+
+                if (int.TryParse(item.SubItems[0].Text, out songIndex) &&
+                    songIndex > 0 &&
+                    songIndex <= Playlist.Count)
+                {
+                    playbackQueue.SetPlayed(
+                        Playlist[songIndex - 1], true);
+                }
             }
-            GetNextSong();
+
+            RefreshUpcomingSong();
         }
 
         private enum PlaylistFilters
@@ -8223,7 +12752,7 @@ namespace cPlayer
                 }
             }
             txtSearch.Text = strSearchPlaylist;
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
             UpdateButtons();
             UpdateHighlights();
         }
@@ -8241,155 +12770,8 @@ namespace cPlayer
         private void goToGenre_Click(object sender, EventArgs e)
         {
             FilterPlaylist(PlaylistFilters.ByGenre);
-        }
-
-        private void songExtractor_DoWork(object sender, DoWorkEventArgs e)
-        {
-            if (xbox360.Checked)
-            {
-                NextSong.yargPath = "";
-                loadCON(NextSong.Location, false, false, true);
-            }
-            else if (yarg.Checked)
-            {
-                if (Path.GetExtension(NextSong.Location) == ".yargsong")
-                {
-                    sngPath = NextSong.Location;
-                    loadINI(NextSong.Location, false, false, true);
-                }
-                else if (Path.GetExtension(NextSong.Location) == ".sng")
-                {
-                    NextSong.yargPath = "";
-                    sngPath = NextSong.Location;
-                    loadSNG(NextSong.Location, false, false, true);
-                }
-                else if (Path.GetFileName(NextSong.Location) == "songs.dta")
-                {
-                    pkgPath = "";
-                    loadDTA(NextSong.Location, false, false, true);
-                }
-                else
-                {
-                    NextSong.yargPath = "";
-                    loadINI(NextSong.Location, false, false, true);
-                }
-            }
-            else if (rockSmith.Checked)
-            {
-                loadPSARC(NextSong.Location, false, false, true);
-            }
-            else if (powerGig.Checked)
-            {
-                ExtractXMA(NextSong.Location, false, false, true);
-            }
-            else if (bandFuse.Checked)
-            {
-                BandFusePath = NextSong.Location;
-                ExtractBandFuse(NextSong.Location, false, false, true);
-            }
-            else if (fortNite.Checked)
-            {
-                loadINI(NextSong.Location, false, false, true);
-            }
-            else if (guitarHero.Checked)
-            {
-                ghwtPath = NextSong.Location;
-                loadGHWT(NextSong.Location, false, false, true);
-            }
-            else
-            {
-                if (pS3.Checked && Path.GetExtension(NextSong.Location) == ".pkg")
-                {
-                    pkgPath = NextSong.Location;
-                    loadPKG(NextSong.Location, false, false, true);
-                }
-                else
-                {
-                    pkgPath = "";
-                    NextSong.yargPath = "";
-                    loadDTA(NextSong.Location, false, false, true);
-                }
-            }
-        }
-
-        private string DecryptExtractYARG(string inFile, bool message = false, bool scanning = true, bool next = false, bool prep = false)
-        {
-            byte[] SNGPKG = { (byte)'S', (byte)'N', (byte)'G', (byte)'P', (byte)'K', (byte)'G' };
-            var tempFolder = Application.StartupPath + "\\temp";
-            var tempFile = tempFolder + "\\temp.sng";
-            Tools.DeleteFolder(tempFolder, true);
-            if (!Directory.Exists(tempFolder))
-            {
-                Directory.CreateDirectory(tempFolder);
-            }
-            using (FileStream fileStream = File.OpenRead(inFile))
-            {
-                YARGSongFileStream yargFileStream = TryLoad(fileStream);
-                byte[] bytes = new byte[yargFileStream.Length];
-                yargFileStream.Read(bytes, 0, bytes.Length);
-                yargFileStream.Close();
-                using (var fs = File.Create(tempFile))
-                {
-                    using (var bw = new BinaryWriter(fs))
-                    {
-                        bw.Write(bytes);
-                    }
-                }
-            }
-            using (FileStream fileStream = new FileStream(tempFile, FileMode.Open, FileAccess.Write))
-            {
-                fileStream.Write(SNGPKG, 0, SNGPKG.Length);
-            }
-            if (!Tools.ExtractSNG(tempFile, tempFolder))
-            {
-                Tools.DeleteFile(tempFile);
-                if (message)
-                {
-                    var choice = MessageBox.Show("Decrypting YARG .yargsong files requires .NET Desktop Runtime 7\n\nIf you already have .NET Desktop Runtime 7 installed and it still doesn't work, notify Nemo\n\nIf you don't have .NET Desktop Runtime 7 installed, click OK to go to the Microsoft website and download it from there\n\nOr Click Cancel to go back", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Exclamation);
-                    if (choice == DialogResult.OK)
-                    {
-                        Process.Start("https://dotnet.microsoft.com/en-us/download/dotnet/7.0");
-                    }
-                }
-                return "";
-            }
-            var ini = Directory.GetFiles(tempFolder, "song.ini", SearchOption.AllDirectories);
-            Tools.DeleteFile(tempFile);
-            return ini[0];
-        }
-
-        private void songExtractor_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            isScanning = batchSongLoader.IsBusy || songLoader.IsBusy;
-            UpdateNotifyTray();
-            if (GIFOverlay != null)
-            {
-                GIFOverlay.Close();
-                GIFOverlay = null;
-            }
-            if (PlayingSong.Index <= lstPlaylist.Items.Count - 1)
-            {
-                lstPlaylist.Items[PlayingSong.Index].Selected = false;
-            }
-            if (NextSongIndex > lstPlaylist.Items.Count - 1)
-            {
-                NextSongIndex = 0;
-                DeleteUsedFiles(false);
-            }
-            lstPlaylist.Items[NextSongIndex].Selected = true;
-            lstPlaylist.Items[NextSongIndex].Focused = true;
-            lstPlaylist.EnsureVisible(NextSongIndex);
-            if (!yarg.Checked && lstPlaylist.Items.Count > 0)
-            {
-                doSongPlayback();
-                return;
-            }
-            PlaybackTimer.Enabled = false;
-            MoveSongFiles();
-            PrepareForPlayback();
-            UpdateHighlights();
-        }
-
+        }       
+        
         private void frmMain_Resize(object sender, EventArgs e)
         {
             lblFPS.Parent = picVisuals;
@@ -8527,7 +12909,7 @@ namespace cPlayer
                     Shuffle(Playlist);
                     break;
             }
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
             txtSearch.Text = strSearchPlaylist;
             UpdateHighlights();
             MarkAsModified();
@@ -10708,18 +15090,56 @@ namespace cPlayer
             return (float)ScaledSize;
         }
 
+        private static bool IsSoundSystemSong(string iniPath)
+        {
+            if (!File.Exists(iniPath))
+                return false;
+
+            var ini = new Dictionary<string, string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var rawLine in File.ReadLines(iniPath))
+            {
+                var line = rawLine.Trim();
+                int separator = line.IndexOf('=');
+
+                if (separator <= 0)
+                    continue;
+
+                var key = line.Substring(0, separator).Trim();
+                var value = line.Substring(separator + 1).Trim();
+
+                ini[key] = value;
+            }
+
+            // Official Sound System charter.
+            if (ini.TryGetValue("charter", out string charter) &&
+                charter.Equals("EFI Official",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Sound System-specific metadata observed so far.
+            return ini.ContainsKey("audio_offset") ||
+                   ini.ContainsKey("notepreview_guitar") ||
+                   ini.ContainsKey("notepreview_bass") ||
+                   ini.ContainsKey("notepreview_drums");
+        }
+
         public double GetCorrectedTime()
         {
             if (PlayingSong == null) return 0;
-                        
-            double time = 0.0;
-            if (PlayingSong.AudioOffset > 0)
+
+            var time = PlaybackSeconds - (BassBuffer / 1000.0);
+
+            if (PlayingSong.isSoundSystem)
             {
-                time = PlaybackSeconds - ((double)BassBuffer / 1000) + (((double)PlayingSong.AudioOffset + 1850) / 1000);
+                time += (PlayingSong.AudioOffset + 1850) / 1000.0;
             }
             else
             {
-                time = PlaybackSeconds - ((double)BassBuffer / 1000) - ((double)PlayingSong.AudioDelay / 1000);
+                time -= PlayingSong.AudioDelay / 1000.0;
             }
 
             if (enableBTAVOffsetSync)
@@ -10776,7 +15196,6 @@ namespace cPlayer
                 newConsole = "xbox";
                 consoleToolStripMenuItem.Text = "Game | Console: Rock Band 1/2/3 | Xbox 360";
                 enabled = true;
-                SetDefaultPaths();
             }
             else if (sentBy == pS3)
             {
@@ -10801,7 +15220,13 @@ namespace cPlayer
             else if (sentBy == rockSmith)
             {
                 newConsole = "rocksmith";
-                consoleToolStripMenuItem.Text = "Game | Console: Rocksmith 2014 | PC";
+                consoleToolStripMenuItem.Text = "Game | Console: Rocksmith / Rocksmith 2014 | PC";
+                doMIDIProBass = true;
+                doMIDIProGuitar = true;
+                doMIDIProKeys = true; //for rhythm
+                doMIDIBass = false;
+                doMIDIGuitar = false;
+                doMIDIKeys = false;
             }
             else if (sentBy == guitarHero)
             {
@@ -10818,10 +15243,36 @@ namespace cPlayer
                 newConsole = "powergig";
                 consoleToolStripMenuItem.Text = "Game | Console: Power Gig | PC";
             }
+            else if (sentBy == rockRevolution)
+            {
+                newConsole = "rockrevolution";
+                consoleToolStripMenuItem.Text = "Game | Console: Rock Revolution | Xbox 360";
+            }
+            else if (sentBy == guitarPraise)
+            {
+                newConsole = "guitarpraise";
+                consoleToolStripMenuItem.Text = "Game | Console: Guitar Praise | PC";
+            }
             else if (sentBy == bandFuse)
             {
                 newConsole = "bandfuse";
                 consoleToolStripMenuItem.Text = "Game | Console: BandFuse | Xbox 360";
+                doMIDIProBass = true;
+                doMIDIProGuitar = true;
+                doMIDIProKeys = true; //for rhythm
+                doMIDIBass = false;
+                doMIDIGuitar = false;
+                doMIDIKeys = false;
+            }
+            else if (sentBy == ultraStarDeluxe)
+            {
+                newConsole = "ultrastar";
+                consoleToolStripMenuItem.Text = "Game | Console: UltraStar Deluxe | PC";
+            }
+            else if (sentBy == karaokeMP3G)
+            {
+                newConsole = "karaoke";
+                consoleToolStripMenuItem.Text = "Game | Console: Karaoke (MP3+G) | PC";
             }
             else
             {
@@ -10845,8 +15296,216 @@ namespace cPlayer
             bandFuse.Checked = sentBy == bandFuse;
             powerGig.Checked = sentBy == powerGig;
             rb4PS4.Checked = sentBy == rb4PS4;
+            guitarPraise.Checked = sentBy == guitarPraise;
+            ultraStarDeluxe.Checked = sentBy == ultraStarDeluxe;
+            rockRevolution.Checked = sentBy == rockRevolution;
+            karaokeMP3G.Checked = sentBy == karaokeMP3G;
             PlayerConsole = newConsole;
             StartNew(false);
+        }
+
+        private static SongData CreateKaraokeMetadata(
+        KaraokeFiles files)
+        {
+            var song = new SongData();
+            song.Initialize();
+
+            string name = files.DisplayName.Trim();
+
+            int separator = name.IndexOf(
+                " - ", StringComparison.Ordinal);
+
+            if (separator > 0)
+            {
+                song.Artist = name.Substring(0, separator).Trim();
+                song.Name = name.Substring(separator + 3).Trim();
+            }
+            else
+            {
+                song.Artist = "Unknown Artist";
+                song.Name = name;
+            }
+
+            song.InternalName = files.DisplayName;
+            song.FilePath = files.AudioPath;
+            song.Karaoke = true;
+            song.Multitrack = false;
+
+            int stream = Bass.BASS_StreamCreateFile(
+                files.AudioPath,
+                0L,
+                0L,
+                BASSFlag.BASS_STREAM_DECODE);
+
+            if (stream == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to read karaoke audio: " +
+                    Bass.BASS_ErrorGetCode());
+            }
+
+            try
+            {
+                long length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length <= 0)
+                    throw new InvalidDataException(
+                        "Invalid karaoke audio duration.");
+
+                song.Length = Convert.ToInt32(
+                    Bass.BASS_ChannelBytes2Seconds(
+                        stream, length) * 1000.0);
+
+                song.ChannelsTotal =
+                    Bass.BASS_ChannelGetInfo(stream).chans;
+            }
+            finally
+            {
+                Bass.BASS_StreamFree(stream);
+            }
+
+            return song;
+        }
+
+        private bool LoadKaraoke(
+    string input,
+    bool message = false)
+        {
+            var previousSongData = ActiveSongData;
+
+            try
+            {
+                // Reuse the prepared workspace cleanup mechanism
+                // for temporary extraction during scanning.
+                using (var scan = new PreparedSong(
+                    new Song { Location = input }))
+                {
+                    var files = KaraokeFiles.Prepare(
+                        input,
+                        scan.Workspace,
+                        CancellationToken.None);
+
+                    var song = CreateKaraokeMetadata(files);
+
+                    if (song.Length <= 0)
+                        return false;
+
+                    if (new FileInfo(files.CDGPath).Length < 24)
+                        return false;
+
+                    if (!ValidateNewSong(
+                        song, 0, input, true, message,
+                        out Song newSong))
+                    {
+                        return false;
+                    }
+
+                    Playlist.Add(newSong);
+
+                    if (isScanning)
+                    {
+                        ShowUpdate("Added '" + newSong.Artist +
+                            " - " + newSong.Name + "'");
+                    }
+
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "[KARAOKE] Scan failed: " + input + "\n" + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        "Unable to load karaoke song:\n\n" +
+                        ex.Message,
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Exclamation);
+                }
+
+                return false;
+            }
+            finally
+            {
+                ActiveSongData = previousSongData;
+            }
+        }
+
+        private static void PrepareKaraokeSong(
+            PreparedSong result,
+            CancellationToken token)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var files = KaraokeFiles.Prepare(
+                result.Location,
+                result.Workspace,
+                token);
+
+            token.ThrowIfCancellationRequested();
+
+            result.Metadata = CreateKaraokeMetadata(files);
+            result.AudioFolder = result.Workspace;
+
+            result.AudioFiles = new[]
+            {
+        files.AudioPath
+    };
+
+            Debug.WriteLine(
+                "[KARAOKE] Audio preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            timer.Restart();
+
+            result.SynchronizedVisual =
+                new CDGRenderer(files.CDGPath);
+
+            Debug.WriteLine(
+                "[KARAOKE] Graphics preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private void ApplyPreparedKaraoke(
+        PreparedSong prepared)
+        {
+            if (prepared.Metadata == null ||
+                prepared.AudioFiles.Length == 0 ||
+                prepared.SynchronizedVisual == null)
+            {
+                throw new InvalidDataException(
+                    "The prepared karaoke song is incomplete.");
+            }
+
+            isBandFuse = false;
+            isRocksmith = false;
+            isGuitarPraise = false;
+
+            Parser.Songs = new List<SongData>
+            {
+                prepared.Metadata
+            };
+
+            ActiveSongData = prepared.Metadata;
+
+            overrideSongLength = prepared.Metadata.Length;
+
+            CurrentSongArt = prepared.AlbumArtPath;
+            CurrentSongArtBlurred = prepared.BlurredArtPath;
+            CurrentSongMIDI = "";
+            CurrentSongAudioPath = "";
+
+            CHVideoPath = "";
+
+            IntroSilence = prepared.IntroSilence;
+            OutroSilence = prepared.OutroSilence;
         }
 
         private int GetCurrentBeatMarkerIndex(double correctedTime)
@@ -11492,23 +16151,116 @@ namespace cPlayer
             }
         }
 
-        private void SyncVideoToAudio()
+        private void SyncVideoToAudio(bool force = false)
         {
-            if (_mediaPlayer == null || !_mediaPlayer.IsPlaying)
+            if (doFocusMode || PlayingSong == null)
                 return;
-            if (!yarg.Checked) return; //only worry about this for YARG/Clone Hero lipsynced videos
 
-            long bassMs = GetBASSTimeForVideo();
-            long videoMs = _mediaPlayer.Time + VLCBuffer;
-            long driftMs = bassMs - videoMs;
+            if (!IsVideoPlayingOnAnyScreen())
+                return;
 
-            // Ongoing correction when needed
-            if (driftMs > 100)
+            // Only synchronize song-specific videos.
+            // Random backgrounds can loop independently.
+            if (!yarg.Checked && !ultraStarDeluxe.Checked)
+                return;
+
+            if (!force &&
+                _videoSyncClock.ElapsedMilliseconds < VideoSyncInterval)
+                return;
+
+            _videoSyncClock.Restart();
+
+            long expectedTime = GetBASSTimeForVideo();
+
+            if (secondScreen != null)
             {
-                _mediaPlayer.Time = bassMs;
+                if (secondScreen.VideoIsPlaying)
+                {
+                    secondScreen.SynchronizeVideo(
+                        expectedTime, VLCBuffer, force);
+                }
             }
-            //DEBUG ONLY
-            //debugText.Text = "Synced by " + driftMs + "ms";
+            else if (VideoIsPlaying)
+            {
+                SynchronizeVideo(expectedTime, VLCBuffer, force);
+            }
+        }
+
+        private int _videoSyncPending;
+
+        public void SynchronizeVideo(
+            long expectedTime,
+            long buffer,
+            bool force = false)
+        {
+            if (_mediaPlayer == null || !VideoIsPlaying)
+                return;
+
+            // Prevent synchronization requests from piling up.
+            if (Interlocked.Exchange(ref _videoSyncPending, 1) == 1)
+                return;
+
+            QueueVlcOperation(() =>
+            {
+                try
+                {
+                    if (_currentVlcMedia == null)
+                        return;
+
+                    if (!_mediaPlayer.IsSeekable)
+                        return;
+
+                    if (!_mediaPlayer.IsPlaying &&
+                        _mediaPlayer.State != VLCState.Paused)
+                        return;
+
+                    long duration = _mediaPlayer.Length;
+                    long actualTime = _mediaPlayer.Time;
+
+                    if (actualTime < 0 || expectedTime < 0)
+                        return;
+
+                    long targetTime = expectedTime;
+
+                    // Account for looping videos.
+                    if (duration > 0)
+                    {
+                        targetTime %= duration;
+                    }
+
+                    // Preserve existing VLC buffer compensation.
+                    long adjustedTime = actualTime + buffer;
+
+                    long difference = Math.Abs(
+                        targetTime - adjustedTime);
+
+                    // Account for crossing the loop boundary.
+                    if (duration > 0)
+                    {
+                        difference %= duration;
+                        difference = Math.Min(
+                            difference, duration - difference);
+                    }
+
+                    const long toleranceMs = 1000;
+
+                    if (force || difference > toleranceMs)
+                    {
+                        long seekTime = Math.Max(0, expectedTime);
+
+                        if (duration > 0)
+                        {
+                            seekTime %= duration;
+                        }
+
+                        _mediaPlayer.Time = seekTime;
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _videoSyncPending, 0);
+                }
+            });
         }
 
         private void UpdateActiveRenderingResolution()
@@ -11547,43 +16299,63 @@ namespace cPlayer
 
                 SyncVideoToAudio();
 
-                long pos = Bass.BASS_ChannelGetPosition(BassStream);
-                PlaybackSeconds = Bass.BASS_ChannelBytes2Seconds(BassStream, pos);
+                double position = GetAudioSourcePosition(false);
 
-                double songLengthSeconds = PlayingSong.Length / 1000.0;
-                double timeLeft = songLengthSeconds - PlaybackSeconds;
+                if (position >= 0)
+                    PlaybackSeconds = position;
 
-                bool shouldFade =
-                    ((!skipIntroOutroSilence.Checked || OutroSilence == 0.0) && timeLeft <= FadeLength) ||
-                    (skipIntroOutroSilence.Checked && OutroSilence > 0.0 && PlaybackSeconds + FadeLength >= OutroSilence);
+                double songLengthSeconds =
+                    PlayingSong.Length / 1000.0;
 
-                if (shouldFade && !AlreadyFading)
+                double timeLeft =
+                    songLengthSeconds - PlaybackSeconds;
+
+                if (skipIntroOutroSilence.Checked)
                 {
-                    Bass.BASS_ChannelSlideAttribute(BassMixer, BASSAttribute.BASS_ATTRIB_VOL, 0, (int)(FadeLength * 1000));
-                    AlreadyFading = true;
-                }
+                    // Use the audible position, not the position
+                    // of the decoder ahead of the playback buffer.
+                    if (OutroSilence > 0.0)
+                    {
+                        double audiblePosition =
+                            GetAudioSourcePosition(true);
 
-                if (skipIntroOutroSilence.Checked && OutroSilence > 0.0)
-                {
-                    if (PlaybackSeconds >= OutroSilence)
-                        goto GoToNextSong;
+                        if (audiblePosition >= OutroSilence)
+                        {
+                            Debug.WriteLine(
+                                "[SILENCE] Skipping remaining outro.");
+
+                            goto GoToNextSong;
+                        }
+                    }
+
+                    // If no silence was detected, let the mixer
+                    // finish playing the original audio naturally.
                 }
                 else
                 {
-                    bool isShuffle = string.Equals(picShuffle.Tag as string, "shuffle", StringComparison.Ordinal);
-                    if (PlaybackSeconds * 1000 >= PlayingSong.Length && isShuffle)
+                    if (timeLeft <= FadeLength && !AlreadyFading)
                     {
-                        PlaybackTimer.Enabled = false;
-                        StopPlayback();
-                        StopStageKits();
+                        Bass.BASS_ChannelSlideAttribute(
+                            BassMixer,
+                            BASSAttribute.BASS_ATTRIB_VOL,
+                            0,
+                            (int)(FadeLength * 1000));
 
-                        if (continuousPlayback.Checked)
-                            DoShuffleSongs();
+                        AlreadyFading = true;
+                    }
 
-                        return;
+                    bool isShuffle = string.Equals(
+                        picShuffle.Tag as string,
+                        "shuffle",
+                        StringComparison.Ordinal);
+
+                    if (PlayingSong.Length > 0 &&
+                        PlaybackSeconds * 1000 >= PlayingSong.Length &&
+                        isShuffle)
+                    {
+                        goto GoToNextSong;
                     }
                 }
-
                 UpdateTime();
                 DoPracticeSessions(GetCorrectedTime());
 
@@ -11616,6 +16388,7 @@ namespace cPlayer
             }
 
         GoToNextSong:
+
             try
             {
                 StopStageKits();
@@ -11631,13 +16404,29 @@ namespace cPlayer
                 string loopMode = picLoop.Tag as string;
                 string shuffleMode = picShuffle.Tag as string;
 
-                if (string.Equals(loopMode, "loop", StringComparison.Ordinal))
+                if (string.Equals(
+                    loopMode,
+                    "loop",
+                    StringComparison.Ordinal))
                 {
                     DoLoop();
                     return;
                 }
 
-                if (string.Equals(shuffleMode, "shuffle", StringComparison.Ordinal))
+                // New universal prepared-song playback.
+                if (GetSongActivator() != null &&
+                    preloadEnabled &&
+                    queuedSong != null)
+                {
+                    _ = AdvancePreparedSongAsync();
+                    return;
+                }
+
+                // Original playback system for remaining formats.
+                if (string.Equals(
+                    shuffleMode,
+                    "shuffle",
+                    StringComparison.Ordinal))
                 {
                     DoShuffleSongs();
                     return;
@@ -11645,10 +16434,13 @@ namespace cPlayer
 
                 picNext_MouseClick(null, null);
             }
-            catch
-            { }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "[PLAYBACK] Error advancing song: " + ex);
+            }
         }
-                        
+
         private void RenderOverlayFrame()
         {
             Size scaleSize = activeRenderingResolution; //avoid scaling for now, just render at scale resolution
@@ -11660,7 +16452,7 @@ namespace cPlayer
                 g.Clear(doFocusMode ? Color.Black : Color.Transparent);
                 UpdateTextQuality(g);
 
-                if (!doFocusMode)
+                if (!doFocusMode && CurrentPreparedSong?.SynchronizedVisual == null)
                 {
                     if ((doModernKaraokeMode && doAnimatedBackground2) ||
                         (doRockBandKaraoke && doAnimatedBackground))
@@ -11737,7 +16529,8 @@ namespace cPlayer
 
             if (secondScreen != null)
             {
-                if ((doUseBackgroundVideos || DoYargVideo()) && !doFocusMode)
+                //if ((doUseBackgroundVideos || DoYargVideo()) && !doFocusMode)
+                if (secondScreen.VideoIsPlaying && !doFocusMode)
                 {
                     if (!secondScreen.videoOverlay.Visible)
                     {
@@ -11761,7 +16554,8 @@ namespace cPlayer
             }
             else
             {
-                if ((doUseBackgroundVideos || DoYargVideo()) && !doFocusMode)
+                //if ((doUseBackgroundVideos || DoYargVideo()) && !doFocusMode)
+                if (VideoIsPlaying && !doFocusMode)
                 {
                     if (!videoOverlay.Visible)
                     {
@@ -11971,49 +16765,45 @@ namespace cPlayer
 
         private string RemoveCloneHeroColor(string author)
         {
-            try
-            {
-                int startIndex = author.IndexOf('>') + 1;
-                int endIndex = author.LastIndexOf('<');
-                return author.Substring(startIndex, endIndex - startIndex);
-            }
-            catch
-            {
-                try
-                {
-                    int startIndex = author.IndexOf('<');
-                    int endIndex = author.LastIndexOf('>') + 1;
-                    var color = author.Substring(startIndex, endIndex - startIndex);
-                    return author.Replace(color, "").Trim();
-                }
-                catch
-                {
-                    return author;
-                }
-            }
+            if (string.IsNullOrWhiteSpace(author))
+                return "";
+
+            if (!author.Contains("<") || !author.Contains(">"))
+                return author;
+
+            return System.Text.RegularExpressions.Regex.Replace(
+                author, @"<[^>]+>", "").Trim();
         }
 
         private Color GetCloneHeroColor(string author)
         {
+            if (string.IsNullOrWhiteSpace(author))
+                return Color.Black;
+
+            var startIndex = author.IndexOf('=');
+
+            if (startIndex < 0)
+                return Color.Black;
+
+            var endIndex = author.IndexOf('>', startIndex + 1);
+
+            if (endIndex <= startIndex + 1)
+                return Color.Black;
+
+            var colorValue = author.Substring(
+                startIndex + 1,
+                endIndex - startIndex - 1)
+                .Trim()
+                .Trim('"', '\'');
+
+            if (string.IsNullOrWhiteSpace(colorValue))
+                return Color.Black;
+
             try
             {
-                int colorStartIndex = author.IndexOf('=') + 1;
-                int colorEndIndex = author.IndexOf('>');
-                string colorValue = author.Substring(colorStartIndex, colorEndIndex - colorStartIndex);
-
-                Color color;
-                try
-                {
-                    color = ColorTranslator.FromHtml(colorValue); // Convert from hex
-                }
-                catch
-                {
-                    color = Color.Black; // Default to black if invalid
-                }
-
-                return color;
+                return ColorTranslator.FromHtml(colorValue);
             }
-            catch
+            catch (Exception)
             {
                 return Color.Black;
             }
@@ -12024,7 +16814,7 @@ namespace cPlayer
             PlaybackTimer.Enabled = false;
             StopPlayback();
             PlaybackSeconds = 0;
-            _ = StartPlaybackAsync(true, false);
+            _ = StartPlaybackAsync(true);
         }
                 
         private void DoPracticeSessions(double time)
@@ -12100,6 +16890,15 @@ namespace cPlayer
             return curr_session;
         }
 
+        private static float GetHighwayHorizonY(
+            float hitboxY, float angleFactor)
+        {
+            float horizon = 0.53f +
+                (angleFactor - 0.45f) * 1.10f;
+
+            return hitboxY * horizon;
+        }
+
         private void DrawFillsRB(Graphics graphics, MIDITrack instrument, int posY, int posX, int track_width, bool isProKeys = false)
         {
             if ((instrument.Fills == null || instrument.Fills.Count == 0) &&
@@ -12113,7 +16912,8 @@ namespace cPlayer
             float hitboxY = renderSize.Height - 50f;
 
             // Far plane
-            float horizonY = posY + ((hitboxY - posY) * horizonPercent);
+            //float horizonY = posY + ((hitboxY - posY) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
 
             // Colors
             var fillColor = Color.FromArgb(100, ChartGreen.R, ChartGreen.G, ChartGreen.B);
@@ -12137,7 +16937,7 @@ namespace cPlayer
                     PlaybackWindowRB,
                     HighwayAngleFactor,
                     1.0,
-                    depthPower,
+                    perspectiveRatio,
                     overshootPx,
                     isProKeys
                 );
@@ -12165,7 +16965,7 @@ namespace cPlayer
                     PlaybackWindowRB,
                     HighwayAngleFactor,
                     1.0,
-                    depthPower,
+                    perspectiveRatio,
                     overshootPx,
                     isProKeys
                 );
@@ -12188,14 +16988,14 @@ namespace cPlayer
             double playbackWindow,
             double minScale,
             double maxScale,
-            double depthPower,
+            double perspectiveRatio,
             float overshootPx,
             bool isProKeys
         )
         {
             // Helpers
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t, double power) => Math.Pow(t, power);
+            double EaseIn(double t, double ratio) => ProjectHighwayDepth(t, ratio);
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             // Cull if totally out of window
@@ -12212,8 +17012,8 @@ namespace cPlayer
             t1 = ClampMin0(t1);
 
             // Apply curve
-            double p0 = EaseIn(t0, depthPower);
-            double p1 = EaseIn(t1, depthPower);
+            double p0 = EaseIn(t0, perspectiveRatio);
+            double p1 = EaseIn(t1, perspectiveRatio);
 
             // Map to Y with optional overshoot
             float y0 = (float)Lerp(horizonY, hitboxY + overshootPx, p0);
@@ -12353,7 +17153,7 @@ namespace cPlayer
             float hitboxY,
             double minScale,
             double maxScale,
-            double depthPower,
+            double perspectiveRatio,
             float yPos,
              Func<float, double> PFromY,
              bool noteIsSharp
@@ -12369,7 +17169,7 @@ namespace cPlayer
 
             double Clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t) => Math.Pow(t, depthPower);
+            double EaseIn(double t) => ProjectHighwayDepth(t, perspectiveRatio);
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             float trackCenterX = chartLeft + (trackWidth / 2f);
@@ -12637,6 +17437,300 @@ namespace cPlayer
             );
         }
 
+        private const float ProCornerRadius = 0.20f;
+
+        private static GraphicsPath CreateRoundedRectangle(
+            RectangleF rect, float radius)
+        {
+            var path = new GraphicsPath();
+
+            radius = Math.Min(radius,
+                Math.Min(rect.Width, rect.Height) / 2f);
+
+            if (radius <= 0.5f)
+            {
+                path.AddRectangle(rect);
+                return path;
+            }
+
+            float d = radius * 2f;
+
+            path.AddArc(rect.X, rect.Y,
+                d, d, 180, 90);
+
+            path.AddArc(rect.Right - d, rect.Y,
+                d, d, 270, 90);
+
+            path.AddArc(rect.Right - d, rect.Bottom - d,
+                d, d, 0, 90);
+
+            path.AddArc(rect.X, rect.Bottom - d,
+                d, d, 90, 90);
+
+            path.CloseFigure();
+
+            return path;
+        }
+
+        private static void FillRoundedRectangle(
+    Graphics graphics, Brush brush, RectangleF rect)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return;
+
+            float radius = rect.Height * ProCornerRadius;
+
+            if (radius < 1.5f)
+            {
+                graphics.FillRectangle(brush, rect);
+                return;
+            }
+
+            using (var path = CreateRoundedRectangle(rect, radius))
+            {
+                graphics.FillPath(brush, path);
+            }
+        }
+
+        private static void DrawRoundedRectangle(
+            Graphics graphics, Pen pen, RectangleF rect)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return;
+
+            float radius = rect.Height * ProCornerRadius;
+
+            if (radius < 1.5f)
+            {
+                graphics.DrawRectangle(
+                    pen, rect.X, rect.Y,
+                    rect.Width, rect.Height);
+
+                return;
+            }
+
+            using (var path = CreateRoundedRectangle(rect, radius))
+            {
+                graphics.DrawPath(pen, path);
+            }
+        }
+
+        private static void FillAndDrawRoundedRectangle(
+            Graphics graphics, Brush brush,
+            Pen pen, RectangleF rect)
+        {
+            if (rect.Width <= 0 || rect.Height <= 0)
+                return;
+
+            float radius = rect.Height * ProCornerRadius;
+
+            if (radius < 1.5f)
+            {
+                graphics.FillRectangle(brush, rect);
+
+                graphics.DrawRectangle(
+                    pen, rect.X, rect.Y,
+                    rect.Width, rect.Height);
+
+                return;
+            }
+
+            using (var path = CreateRoundedRectangle(rect, radius))
+            {
+                graphics.FillPath(brush, path);
+                graphics.DrawPath(pen, path);
+            }
+        }
+
+        private Bitmap _proHighwayLayer;
+
+        private void DrawProInstrumentNotesRB(
+            Graphics graphics,
+            ProInstrumentTrack instrument,
+            int startingPosition,
+            int chartLeft,
+            int trackWidth)
+        {
+            if (instrument == null ||
+                instrument.ChartedNotes.Count == 0)
+                return;
+
+            int height = activeRenderingResolution.Height;
+            const int padding = 8;
+
+            int layerWidth = trackWidth + padding * 2;
+
+            EnsureProHighwayLayer(layerWidth, height);
+
+            using (var g = Graphics.FromImage(_proHighwayLayer))
+            {
+                g.Clear(Color.Transparent);
+
+                g.SmoothingMode = graphics.SmoothingMode;
+                g.PixelOffsetMode = graphics.PixelOffsetMode;
+                g.TextRenderingHint = graphics.TextRenderingHint;
+
+                DrawProInstrumentNotesRBCore(
+                    g,
+                    instrument,
+                    startingPosition,
+                    padding,
+                    trackWidth);
+            }
+
+            float hitboxY = height - ProHitboxOffset;
+
+            //float horizonY = startingPosition +
+            //    ((hitboxY - startingPosition) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
+
+            ApplyProHighwayAlphaFade(
+                _proHighwayLayer,
+                horizonY,
+                hitboxY);
+
+            graphics.DrawImageUnscaled(
+                _proHighwayLayer,
+                chartLeft - padding,
+                0);
+
+            DrawWaitTimeRB(
+            graphics,
+            instrument.ChartedNotes,
+            horizonY,
+            hitboxY,
+            chartLeft + trackWidth / 2f);            
+        }
+
+        private const float ProHitboxOffset = 44f;
+        private IntPtr _proHighwayBuffer = IntPtr.Zero;
+        private int _proHighwayStride;
+
+        private void EnsureProHighwayLayer(int width, int height)
+        {
+            if (_proHighwayLayer != null &&
+                _proHighwayLayer.Width == width &&
+                _proHighwayLayer.Height == height)
+            {
+                return;
+            }
+
+            DisposeProHighwayLayer();
+
+            _proHighwayStride = checked(width * 4);
+
+            int bufferSize = checked(_proHighwayStride * height);
+
+            _proHighwayBuffer = Marshal.AllocHGlobal(bufferSize);
+
+            try
+            {
+                _proHighwayLayer = new Bitmap(
+                    width,
+                    height,
+                    _proHighwayStride,
+                    PixelFormat.Format32bppPArgb,
+                    _proHighwayBuffer);
+            }
+            catch
+            {
+                DisposeProHighwayLayer();
+                throw;
+            }
+        }
+
+        private void DisposeProHighwayLayer()
+        {
+            _proHighwayLayer?.Dispose();
+            _proHighwayLayer = null;
+
+            if (_proHighwayBuffer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(_proHighwayBuffer);
+                _proHighwayBuffer = IntPtr.Zero;
+            }
+
+            _proHighwayStride = 0;
+        }
+
+        private unsafe void ApplyProHighwayAlphaFade(
+            Bitmap bitmap,
+            float horizonY,
+            float hitboxY)
+        {
+            const float fadePercent = 0.21f;
+
+            if (_proHighwayBuffer == IntPtr.Zero ||
+                bitmap != _proHighwayLayer)
+                return;
+
+            float fadeHeight =
+                (hitboxY - horizonY) * fadePercent;
+
+            if (fadeHeight <= 1f)
+                return;
+
+            int fadeStart = Math.Max(
+                0, (int)Math.Ceiling(horizonY));
+
+            int fadeEnd = Math.Min(
+                bitmap.Height,
+                (int)Math.Ceiling(horizonY + fadeHeight));
+
+            if (fadeEnd <= 0)
+                return;
+
+            int width = bitmap.Width;
+
+            byte* buffer = (byte*)_proHighwayBuffer.ToPointer();
+
+            // Completely clear everything above the horizon.
+            int clearRows = Math.Min(fadeStart, fadeEnd);
+
+            for (int y = 0; y < clearRows; y++)
+            {
+                uint* row = (uint*)(
+                    buffer + y * _proHighwayStride);
+
+                for (int x = 0; x < width; x++)
+                {
+                    row[x] = 0;
+                }
+            }
+
+            // Apply transparency only within the gradient region.
+            for (int y = fadeStart; y < fadeEnd; y++)
+            {
+                float progress =
+                    (y - horizonY) / fadeHeight;
+
+                int alpha = Math.Max(0,
+                    Math.Min(256, (int)(progress * 256f)));
+
+                if (alpha >= 256)
+                    continue;
+
+                uint* row = (uint*)(
+                    buffer + y * _proHighwayStride);
+
+                for (int x = 0; x < width; x++)
+                {
+                    uint pixel = row[x];
+
+                    if (pixel == 0)
+                        continue;
+
+                    uint rb = (((pixel & 0x00FF00FFu) *
+                        (uint)alpha) >> 8) & 0x00FF00FFu;
+
+                    uint ag = (((((pixel >> 8) & 0x00FF00FFu) *
+                        (uint)alpha) >> 8) & 0x00FF00FFu) << 8;
+
+                    row[x] = rb | ag;
+                }
+            }
+        }
+
         private void DrawProKeysNotesRB(Graphics graphics, int startingPosition, int chartLeft, int trackWidth)
         {
             var track = MIDITools.MIDI_Chart.ProKeys;
@@ -12647,15 +17741,15 @@ namespace cPlayer
             var renderSize = activeRenderingResolution;
             double correctedTime = GetCorrectedTime();
 
-            const double passedWindow = 0.025;
-            const double hitTimeWindow = 0.25;
+            const double hitTimeWindow = 0.10;
             const float hitWindowPx = 20f;
 
-            const double minScale = HighwayAngleFactor;
+            double minScale = HighwayAngleFactor;
             const double maxScale = 1.00;
 
             float hitboxY = renderSize.Height - 50f;
-            float horizonY = startingPosition + ((hitboxY - startingPosition) * horizonPercent);
+            //float horizonY = startingPosition + ((hitboxY - startingPosition) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
 
             DrawBeatLines(
                 graphics,
@@ -12668,11 +17762,11 @@ namespace cPlayer
                 PlaybackWindowRB,
                 minScale,
                 maxScale,
-                depthPower
+                perspectiveRatio
             );
 
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t) => Math.Pow(t, depthPower);
+            double EaseIn(double t) => ProjectHighwayDepth(t, perspectiveRatio);
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             double PFromY_Notes(float y)
@@ -12780,7 +17874,7 @@ namespace cPlayer
                     hitboxY,
                     minScale,
                     maxScale,
-                    depthPower,
+                    perspectiveRatio,
                     tailAnchorY,
                     PFromY_Notes,
                     isSharp
@@ -12859,7 +17953,7 @@ namespace cPlayer
                     continue;
                 }
 
-                if (!chordIsAtHitbox && correctedTime > startTime + passedWindow)
+                if (!chordIsAtHitbox && correctedTime > startTime + hitTimeWindow)
                 {
                     LastPlayedIndexHackForProKeys(track, chordStart);
                     i = chordEnd;
@@ -12919,6 +18013,15 @@ namespace cPlayer
                         note.NoteLength >= 1 &&
                         correctedTime >= note.NoteStart &&
                         correctedTime <= noteEnd;
+
+                    // Cull individual notes independently of the chord group.
+                    // A sustained note must not keep other finished notes visible.
+                    double visibleUntil = note.NoteLength >= 1
+                        ? Math.Max(noteEnd, note.NoteStart + hitTimeWindow)
+                        : note.NoteStart + hitTimeWindow;
+
+                    if (correctedTime > visibleUntil)
+                        continue;
 
                     // This is now per-note, not only per-chord/group.
                     // Tap notes glow during the hit window.
@@ -13353,11 +18456,16 @@ namespace cPlayer
                         (float)noteHeight);
                 }
             }
-        }        
+        }
+
+        private static float TailWidthFromLaneW(double laneW)
+        {
+            return (float)Math.Max(3.0, Math.Min(6.0, laneW * 0.20));
+        }
 
         private void DrawSustainTail(
             Graphics g,
-            MIDINote note,
+            double noteStart,
             Color tailColor,
             double correctedTime,
             double visualEndTime,
@@ -13368,9 +18476,9 @@ namespace cPlayer
             float hitboxY,
             double minScale,
             double maxScale,
-            double depthPower,
-            float yPos
-        )        
+            double perspectiveRatio,
+            float yPos,
+            int lanes = 5)
         {
             const float sampleStepY = 4f;     // smaller = smoother ribbon
             const double amplitude = 4.0;
@@ -13381,11 +18489,10 @@ namespace cPlayer
 
             double Clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t) => Math.Pow(t, depthPower);
+            double EaseIn(double t) => ProjectHighwayDepth(t, perspectiveRatio);
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             float trackCenterX = chartLeft + (trackWidth / 2f);
-            const int lanes = 5;
 
             // The tail visually runs from the sustain endpoint toward the held gem/head.
             // For active sustains, the head is locked at the hitbox. The endpoint should
@@ -13425,11 +18532,6 @@ namespace cPlayer
                 return spanLeft + (laneW * (laneIndex + 0.5));
             }
 
-            float TailWidthFromLaneW(double laneW)
-            {
-                return (float)Math.Max(3.0, Math.Min(6.0, laneW * 0.20));
-            }
-
             // Decide the vertical extent of the ABOVE-hitbox tail
             // If head is above hitbox, go to head+pad (clamped to hitbox).
             // If head has passed hitbox, go to hitbox.
@@ -13439,7 +18541,7 @@ namespace cPlayer
 
             if (bottom - top <= 1f) return;
 
-            bool doWave = correctedTime >= note.NoteStart;
+            bool doWave = correctedTime >= noteStart;
 
             var leftPts = new List<PointF>(256);
             var rightPts = new List<PointF>(256);
@@ -13502,18 +18604,15 @@ namespace cPlayer
             var renderSize = activeRenderingResolution;
             var correctedTime = GetCorrectedTime();
 
-            const double minScale = HighwayAngleFactor; // MUST match background topWidthFactor
+            double minScale = HighwayAngleFactor; // MUST match background topWidthFactor
             const double maxScale = 1.00;               // 1.00 to match bottom exactly
 
             float hitboxY = renderSize.Height - 50f;
-            float horizonY = startingPosition + ((hitboxY - startingPosition) * horizonPercent);
+            //float horizonY = startingPosition + ((hitboxY - startingPosition) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
 
-            // Keep this at 0.00 if you want tap notes gone immediately after hit time.
-            const double passedWindow = 0.00;
-
-            // Time window, in seconds, where we consider the note "at" the hitbox.
-            // Increase slightly if the note still looks like it misses the hitbox.
-            const double hitTimeWindow = 0.25;
+            // Time window for snapping and retaining notes at the hitbox.
+            const double hitTimeWindow = 0.10;
 
             // Pixel window near the hitbox for snapping.
             const float hitWindowPx = 20f;
@@ -13529,11 +18628,11 @@ namespace cPlayer
                 PlaybackWindowRB,
                 minScale,
                 maxScale,
-                depthPower
+                perspectiveRatio
             );
 
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t) => Math.Pow(t, depthPower);            
+            double EaseIn(double t) => ProjectHighwayDepth(t, perspectiveRatio);            
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             float trackCenterX = ChartLeft + (trackWidth / 2f);
@@ -13562,13 +18661,15 @@ namespace cPlayer
                     correctedTime >= note.NoteStart &&
                     correctedTime <= visualEndTime;
 
-                // Cull notes that are already finished.
-                // Tap notes disappear after the hit.
-                // Sustain notes remain drawable until the sustain ends.
-                if (!hasSustain && correctedTime > note.NoteStart + passedWindow)
-                    continue;
+                // Retain tap notes until the hitbox window expires.
+                // Sustain notes remain visible until their visual sustain ends
+                // or the initial hitbox window expires, whichever is later.
 
-                if (hasSustain && correctedTime > visualEndTime + passedWindow)
+                double visibleUntil = hasSustain
+                    ? Math.Max(visualEndTime, note.NoteStart + hitTimeWindow)
+                    : note.NoteStart + hitTimeWindow;
+
+                if (correctedTime > visibleUntil)
                     continue;
 
                 // p for the GEM position.
@@ -13650,7 +18751,7 @@ namespace cPlayer
 
                     DrawSustainTail(
                         graphics,
-                        note,
+                        note.NoteStart,
                         tailColor,
                         correctedTime,
                         visualEndTime,
@@ -13661,7 +18762,7 @@ namespace cPlayer
                         hitboxY,
                         minScale,
                         maxScale,
-                        depthPower,
+                        perspectiveRatio,
                         sustainHeadY);
                 }
 
@@ -13694,6 +18795,1598 @@ namespace cPlayer
                     (float)noteWidth,
                     (float)noteHeight);
             }
+        }
+
+        private static readonly Color[] ProStringColors =
+        {
+            Color.FromArgb(225, 55, 55),    // Low E - Red
+            Color.FromArgb(235, 210, 40),   // A - Yellow
+            Color.FromArgb(55, 125, 235),   // D - Blue
+            Color.FromArgb(245, 145, 35),   // G - Orange
+            Color.FromArgb(55, 185, 95),    // B - Green
+            Color.FromArgb(165, 90, 225)    // High E - Purple
+        };
+
+        private static string GetProBendLabel(
+    ProInstrumentNote note)
+        {
+            if (!note.BendAmount.HasValue)
+                return "B";
+
+            float amount = note.BendAmount.Value;
+
+            if (float.IsNaN(amount) ||
+                float.IsInfinity(amount) ||
+                amount <= 0 ||
+                amount > 12f)
+            {
+                return "B";
+            }
+
+            // Convert semitones into quarter-tone increments.
+            int quarters = (int)Math.Round(
+                amount * 2f,
+                MidpointRounding.AwayFromZero);
+
+            if (quarters <= 0)
+                return "B";
+
+            int whole = quarters / 4;
+            int remainder = quarters % 4;
+
+            string fraction;
+
+            switch (remainder)
+            {
+                case 1:
+                    fraction = "¼";
+                    break;
+
+                case 2:
+                    fraction = "½";
+                    break;
+
+                case 3:
+                    fraction = "¾";
+                    break;
+
+                default:
+                    fraction = "";
+                    break;
+            }
+
+            return "B" +
+                (whole > 0 ? whole.ToString() : "") +
+                fraction;
+        }
+
+        private void DrawProArpeggioShape(
+            Graphics graphics,
+            ProInstrumentTrack instrument,
+            double correctedTime,
+            int chartLeft,
+            int trackWidth,
+            float hitboxY)
+        {
+            if (instrument.ArpeggioShapes.Count == 0)
+                return;
+
+            ProArpeggioShape shape = null;
+
+            foreach (var candidate in instrument.ArpeggioShapes)
+            {
+                if (candidate.Start > correctedTime)
+                    break;
+
+                if (correctedTime >= candidate.Start &&
+                    correctedTime < candidate.End)
+                {
+                    shape = candidate;
+                    break;
+                }
+            }
+
+            if (shape == null)
+                return;
+
+            int lanes = instrument.StringCount;
+
+            float laneWidth = (float)trackWidth / lanes;
+
+            float gemWidth = (float)(laneWidth * (lanes == 6 ? 0.96 : 0.78));
+
+            float receptorHeight = Math.Max(
+                8f, Math.Min(28f, laneWidth * 0.38f));
+
+            float gemHeight = Math.Max(
+                8f, receptorHeight * 0.80f);
+
+            float centerY = hitboxY -
+                receptorHeight / 2f -
+                gemHeight / 2f - 5f;
+
+            RectangleF frame = RectangleF.Empty;
+            RectangleF labelFrame = RectangleF.Empty;
+
+            // Calculate the footprint and upright bounds.
+            for (int i = 0; i < lanes; i++)
+            {
+                if (shape.Frets[i] < 0)
+                    continue;
+
+                float cx = chartLeft +
+                    laneWidth * (i + 0.5f);
+
+                var footprint = new RectangleF(
+                    cx - gemWidth / 2f,
+                    centerY - gemHeight / 2f,
+                    gemWidth,
+                    gemHeight);
+
+                var spriteRect =
+                    GetProUprightGemRectangle(footprint);
+
+                frame = frame.IsEmpty
+                    ? footprint
+                    : RectangleF.Union(frame, footprint);
+
+                labelFrame = labelFrame.IsEmpty
+                    ? spriteRect
+                    : RectangleF.Union(labelFrame, spriteRect);
+            }
+
+            if (frame.IsEmpty)
+                return;
+
+            // Subtle platform connecting the fingering shape.
+            frame.Inflate(2f, 2f);
+
+            using (var background = new SolidBrush(
+                Color.FromArgb(25, Color.White)))
+            using (var border = new Pen(
+                Color.FromArgb(100, Color.Silver), 1f))
+            {
+                border.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash;
+
+                FillAndDrawRoundedRectangle(
+                    graphics, background, border, frame);
+            }
+
+            // Draw stationary upright ghost gems.
+            for (int i = 0; i < lanes; i++)
+            {
+                int fret = shape.Frets[i];
+
+                if (fret < 0)
+                    continue;
+
+                float cx = chartLeft +
+                    laneWidth * (i + 0.5f);
+
+                var footprint = new RectangleF(
+                    cx - gemWidth / 2f,
+                    centerY - gemHeight / 2f,
+                    gemWidth,
+                    gemHeight);
+
+                var spriteRect =
+                    GetProUprightGemRectangle(footprint);
+
+                var ghostNote = new ProInstrumentNote
+                {
+                    StringIndex = i,
+                    Fret = fret,
+                    IsGhost = true
+                };
+
+                Bitmap sprite = GetProGemSprite(
+                    ghostNote, false);
+
+                graphics.DrawImage(sprite, spriteRect);
+            }
+
+            string label = string.IsNullOrWhiteSpace(shape.ChordName)
+                ? "ARPEGGIO"
+                : shape.ChordName + " - ARPEGGIO";
+
+            DrawProUprightChordLabel(
+                graphics, label, labelFrame);
+        }
+
+        private readonly Dictionary<int, Bitmap> _proGemSpriteCache
+    = new Dictionary<int, Bitmap>();
+
+        private const int ProGemSpriteWidth = 120;
+        private const int ProGemSpriteHeight = 128;
+
+        private Bitmap GetProGemSprite(
+        ProInstrumentNote note, bool glow)
+        {
+            int fret = note.IsMuted || note.Fret < 0
+                ? -1
+                : note.Fret;
+
+            // Combine string, fret and visual state into a cache key.
+            int key = (fret + 1) & 0xFF;
+
+            key |= (note.StringIndex & 0x0F) << 8;
+
+            if (note.HasOD) key |= 1 << 12;
+            if (note.IsGhost) key |= 1 << 13;
+            if (glow) key |= 1 << 14;
+
+            if (_proGemSpriteCache.TryGetValue(
+                key, out Bitmap cached))
+            {
+                return cached;
+            }
+
+            var bitmap = new Bitmap(
+                ProGemSpriteWidth,
+                ProGemSpriteHeight,
+                PixelFormat.Format32bppPArgb);
+
+            Color stringColor = ProStringColors[note.StringIndex];
+
+            Color accent = note.HasOD
+                ? Color.WhiteSmoke
+                : stringColor;
+
+            int alpha = note.IsGhost ? 85 : 255;
+
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.Transparent);
+
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+                if (glow && !note.IsGhost)
+                {
+                    using (var brush = new SolidBrush(
+                        Color.FromArgb(65, accent)))
+                    {
+                        FillRoundedRectangle(
+                            g,
+                            brush,
+                            new RectangleF(12, 1, 96, 118));
+                    }
+
+                    using (var brush = new SolidBrush(
+                        Color.FromArgb(130, accent)))
+                    {
+                        FillRoundedRectangle(
+                            g,
+                            brush,
+                            new RectangleF(17, 5, 86, 112));
+                    }
+                }
+
+                var platform = new[]
+                {
+                    new PointF(14, 101),
+                    new PointF(106, 101),
+                    new PointF(116, 112),
+                    new PointF(4, 112)
+                };
+
+                using (var brush = new SolidBrush(
+                    Color.FromArgb(alpha, accent)))
+                {
+                    g.FillPolygon(brush, platform);
+                }
+
+                using (var brush = new SolidBrush(
+                    Color.FromArgb(alpha, Color.Silver)))
+                {
+                    g.FillRectangle(brush, 4, 112, 112, 6);
+                }
+
+                using (var pen = new Pen(
+                    Color.FromArgb(alpha, Color.WhiteSmoke), 2f))
+                {
+                    g.DrawLine(pen, 6, 112, 114, 112);
+                }
+                                
+                var side = new[]
+                {
+                    new PointF(90, 12),
+                    new PointF(100, 20),
+                    new PointF(100, 98),
+                    new PointF(90, 106)
+                };
+
+                using (var brush = new SolidBrush(
+                    Color.FromArgb(
+                        alpha,
+                        accent.R / 3,
+                        accent.G / 3,
+                        accent.B / 3)))
+                {
+                    g.FillPolygon(brush, side);
+                }
+
+                var shell = new RectangleF(20, 8, 76, 100);
+
+                using (var brush = new LinearGradientBrush(
+                    shell,
+                    Color.FromArgb(alpha, accent),
+                    Color.FromArgb(
+                        alpha,
+                        accent.R / 4,
+                        accent.G / 4,
+                        accent.B / 4),
+                    LinearGradientMode.Vertical))
+                using (var pen = new Pen(
+                    Color.FromArgb(alpha, accent), 1.5f))
+                {
+                    FillAndDrawRoundedRectangle(
+                        g, brush, pen, shell);
+                }
+
+                var face = new RectangleF(24, 19, 68, 85);
+
+                using (var brush = new LinearGradientBrush(
+                    face,
+                    Color.FromArgb(alpha, 38, 38, 38),
+                    Color.FromArgb(alpha, 5, 5, 5),
+                    LinearGradientMode.Vertical))
+                {
+                    FillRoundedRectangle(g, brush, face);
+                }
+
+                // Crown highlight.
+                using (var pen = new Pen(
+                    Color.FromArgb(
+                        note.IsGhost ? 50 : 180,
+                        Color.White), 2.5f))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+
+                    g.DrawLine(pen, 32, 11, 83, 11);
+                }
+
+                // Extra illuminated outline when held.
+                if (glow && !note.IsGhost)
+                {
+                    using (var pen = new Pen(Color.White, 2f))
+                    {
+                        DrawRoundedRectangle(g, pen, shell);
+                    }
+                }
+
+                string text = fret < 0 ? "X" : fret.ToString();
+
+                float fontSize = text.Length > 1 ? 37f : 50f;
+
+                using (var font = new Font(
+                    FontFamily.GenericSansSerif,
+                    fontSize,
+                    FontStyle.Bold,
+                    GraphicsUnit.Pixel))
+                using (var brush = new SolidBrush(
+                    Color.FromArgb(
+                        note.IsGhost ? 150 : 255,
+                        Color.White)))
+                using (var format = new StringFormat())
+                {
+                    format.Alignment = StringAlignment.Center;
+                    format.LineAlignment = StringAlignment.Center;
+
+                    g.DrawString(
+                        text,
+                        font,
+                        brush,
+                        face,
+                        format);
+                }
+            }
+
+            _proGemSpriteCache[key] = bitmap;
+
+            return bitmap;
+        }
+
+        private RectangleF GetProUprightFaceRectangle(RectangleF spriteRect)
+        {
+            float scaleX = spriteRect.Width / ProGemSpriteWidth;
+            float scaleY = spriteRect.Height / ProGemSpriteHeight;
+
+            return new RectangleF(
+                spriteRect.Left + 24f * scaleX,
+                spriteRect.Top + 19f * scaleY,
+                68f * scaleX,
+                85f * scaleY);
+        }
+
+        private RectangleF GetProUprightGemRectangle(RectangleF footprint)
+        {
+            const float heightMultiplier = 2.3f;
+
+            float height = footprint.Height * heightMultiplier;
+
+            float centerY = footprint.Top +
+                footprint.Height / 2f;
+
+            // Sprite Y = 112 is where the platform
+            // contacts the highway.
+            float anchor = height * (112f / 128f);
+
+            return new RectangleF(
+                footprint.Left,
+                centerY - anchor,
+                footprint.Width,
+                height);
+        }
+
+        private static readonly Color ProHighwayNormalColor =
+    Color.FromArgb(55, 55, 55);
+
+        private static readonly Color ProHighwaySoloColor =
+            Color.FromArgb(160,109,107,59);
+
+        private void DrawProInstrumentHighwayRB(
+            Graphics graphics,
+            ProInstrumentTrack instrument,
+            int startingPosition,
+            int chartLeft,
+            int trackWidth,
+            bool[] sustainingStrings,
+            double correctedTime)
+        {
+            float hitboxY = activeRenderingResolution.Height - ProHitboxOffset;
+
+            //float horizonY = startingPosition +
+            //   ((hitboxY - startingPosition) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
+
+            float centerX = chartLeft + trackWidth / 2f;
+
+            float topWidth = (float)(
+                trackWidth * HighwayAngleFactor);
+
+            float topLeft = centerX - topWidth / 2f;
+
+            int lanes = instrument.StringCount;
+
+            var oldSmoothing = graphics.SmoothingMode;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            try
+            {
+                var polygon = new[]
+                {
+                    new PointF(topLeft, horizonY),
+                    new PointF(topLeft + topWidth, horizonY),
+                    new PointF(chartLeft + trackWidth, hitboxY),
+                    new PointF(chartLeft, hitboxY)
+                };
+
+                bool isSolo = IsTrackSolo(instrument, GetCorrectedTime());
+
+                graphics.FillPolygon(new SolidBrush(ProHighwayNormalColor), polygon);
+
+                using (var pen = new Pen(
+                    Color.FromArgb(110, 110, 110), 1.5f))
+                {
+                    graphics.DrawPolygon(pen, polygon);
+                }
+
+                // Extend the neutral highway background
+                // beneath the receptors and instrument labels.
+                using (var brush = new SolidBrush(
+                    Color.FromArgb(42, 42, 42)))
+                {
+                    graphics.FillRectangle(
+                        brush,
+                        chartLeft,
+                        hitboxY,
+                        trackWidth,
+                        activeRenderingResolution.Height - hitboxY);
+                }
+
+                DrawHighwaySideBordersPerspectiveFaded(
+                    graphics,
+                    horizonY,
+                    hitboxY + 20f,
+                    (trackWidth + 16) / 2f,
+                    trackWidth + 16,
+                    minScale: HighwayAngleFactor,
+                    maxScale: 1.00,
+                    insetPx: 4,
+                    bitmapWidth: trackWidth + 16,
+                    bitmapHeight: activeRenderingResolution.Height,
+                    stepY: 10,
+                    fadeStartPercent: 0.85f,
+                    fadeEndPercent: 1.00f,
+                    baseThickness: 4,
+                    maxThickness: 8,
+                    topOpenPx: 1.5f,
+                    borderColor: isSolo ? Color.FromArgb(255, 219, 56) : Color.DarkGray,
+                    highlightColor: isSolo ? Color.FromArgb(254,233,83) : Color.White
+                );
+
+                float laneWidth = (float)trackWidth / lanes;
+
+                float receptorHeight = Math.Max(
+                    8f, Math.Min(28f, laneWidth * 0.38f));
+
+                float stringEndY = hitboxY - receptorHeight / 2f;
+
+                float stringEndProgress =
+                    (stringEndY - horizonY) / (hitboxY - horizonY);
+
+                // Colored string lines
+                for (int i = 0; i < lanes; i++)
+                {
+                    float topX = topLeft +
+                        topWidth / lanes * (i + 0.5f);
+
+                    float bottomX = chartLeft +
+                        (float)trackWidth / lanes * (i + 0.5f);
+
+                    using (var pen = new Pen(
+                        Color.FromArgb(150, isSolo? Color.FromArgb(255,219,56) : ProStringColors[i]), 5.0f))
+                    {
+                        float stringEndX = topX +
+                        (bottomX - topX) * stringEndProgress;
+
+                        if (sustainingStrings[i])
+                        {
+                            float originalWidth = pen.Width;
+
+                            pen.Width = TailWidthFromLaneW(
+                                (double)trackWidth / lanes);
+
+                            DrawVibratingProString(
+                                graphics,
+                                pen,
+                                topX,
+                                horizonY,
+                                stringEndX,
+                                stringEndY,
+                                correctedTime,
+                                i,
+                                (float)trackWidth / lanes);
+
+                            pen.Width = originalWidth;
+                        }
+                        else
+                        {
+                            graphics.DrawLine(
+                                pen,
+                                topX,
+                                horizonY,
+                                stringEndX,
+                                stringEndY);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                graphics.SmoothingMode = oldSmoothing;
+            }
+        }
+
+        private const float ProStringWaveAmplitude = 3.5f;
+        private const double ProStringWaveCycles = 9.0;
+        private const double ProStringWaveSpeed = 5.0;
+        private const int ProStringWaveSegments = 100;
+
+        // Reuse the same buffer for all strings and highways.
+        private readonly PointF[] _proStringWavePoints =
+            new PointF[ProStringWaveSegments + 1];
+
+        private void DrawVibratingProString(
+            Graphics graphics,
+            Pen pen,
+            float startX,
+            float startY,
+            float endX,
+            float endY,
+            double time,
+            int stringIndex,
+            float laneWidth)
+        {
+            const double twoPi = Math.PI * 2.0;
+
+            double phase =
+                time * ProStringWaveSpeed * twoPi +
+                stringIndex * 0.8;
+
+            // Prevent excessive movement on narrow highways.
+            float amplitude = Math.Min(
+                ProStringWaveAmplitude,
+                laneWidth * 0.12f);
+
+            for (int i = 0; i <= ProStringWaveSegments; i++)
+            {
+                double t = (double)i / ProStringWaveSegments;
+
+                float x = startX +
+                    (endX - startX) * (float)t;
+
+                float y = startY +
+                    (endY - startY) * (float)t;
+
+                // Perspective: less movement near the horizon.
+                double perspective =
+                    HighwayAngleFactor +
+                    (1.0 - HighwayAngleFactor) * t;
+
+                // Keep both ends of the string anchored.
+                double envelope = Math.Sin(Math.PI * t);
+
+                double wave = Math.Sin(
+                    t * ProStringWaveCycles * twoPi - phase);
+
+                x += (float)(
+                    wave *
+                    amplitude *
+                    perspective *
+                    envelope);
+
+                _proStringWavePoints[i] = new PointF(x, y);
+            }
+
+            graphics.DrawLines(pen, _proStringWavePoints);
+        }
+
+        private void DrawProStringReceptors(
+            Graphics graphics,
+            ProInstrumentTrack instrument,
+            int chartLeft,
+            int trackWidth,
+            float hitboxY,
+            bool[] activeStrings)
+        {
+            int lanes = instrument.StringCount;
+
+            float laneWidth = (float)trackWidth / lanes;
+            float gemWidth = (float)(laneWidth * (lanes == 6 ? 0.96 : 0.78));
+            float gemHeight = laneWidth * 0.38f;
+
+            gemHeight = Math.Max(8f, Math.Min(28f, gemHeight));
+
+            using (var font = new Font(
+                FontFamily.GenericSansSerif,
+                Math.Max(8f, Math.Min(16f, laneWidth * 0.28f)),
+                FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var format = new StringFormat())
+            {
+                format.Alignment = StringAlignment.Center;
+                format.LineAlignment = StringAlignment.Center;
+
+                for (int i = 0; i < lanes; i++)
+                {
+                    string label = ProChordNames.GetPitchName(
+                    instrument.Tuning[i]);
+
+                    if (i == 5 && label == "E")
+                        label = "e";
+
+                    float cx = chartLeft +
+                        laneWidth * (i + 0.5f);
+
+                    Color color = ProStringColors[i];
+
+                    var rect = new RectangleF(
+                        cx - gemWidth / 2f,
+                        hitboxY - gemHeight / 2f,
+                        gemWidth,
+                        gemHeight);
+
+                    using (var brush = new SolidBrush(
+                    Color.FromArgb(
+                        activeStrings[i] ? 230 : 45, color)))
+                    using (var pen = new Pen(color, 2f))
+                    {
+                        FillAndDrawRoundedRectangle(
+                            graphics, brush, pen, rect);
+                    }
+
+                    using (var brush = new SolidBrush(color))
+                    {
+                        graphics.DrawString(
+                            label,
+                            font,
+                            brush,
+                            new RectangleF(
+                            cx - laneWidth / 2f,
+                            hitboxY + gemHeight / 2f + 3f,
+                            laneWidth,
+                            16f),
+                            format);
+                    }
+                }
+            }
+            if (doFocusMode || !doMIDINameTracks) return;
+            using (var font = new Font(
+            FontFamily.GenericSansSerif,
+            12f, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var brush = new SolidBrush(Color.Gainsboro))
+            using (var format = new StringFormat())
+            {
+                format.Alignment = StringAlignment.Center;
+                format.LineAlignment = StringAlignment.Center;
+
+                var name = instrument.Name.ToUpperInvariant();
+                if (bandFuse.Checked || rockSmith.Checked)
+                {
+                    name = name.Replace("PRO BASS", "BASS GUITAR").Replace("PRO GUITAR", "LEAD GUITAR").Replace("PRO RHYTHM", "RHYTHM GUITAR");
+                }
+                if (instrument.CapoFret > 0)
+                {
+                    name += $" - CAPO {instrument.CapoFret}";
+                }
+                graphics.DrawString(
+                    name,
+                    font,
+                    brush,
+                    new RectangleF(
+                        chartLeft,
+                        hitboxY + 29f,
+                        trackWidth,
+                        15f),
+                    format);
+            }
+        }        
+
+        private void DrawProInstrumentNotesRBCore(
+            Graphics graphics,
+            ProInstrumentTrack instrument,
+            int startingPosition,
+            int chartLeft,
+            int trackWidth)
+        {
+            if (instrument == null ||
+                instrument.ChartedNotes.Count == 0)
+                return;
+
+            var renderSize = activeRenderingResolution;
+            double correctedTime = GetCorrectedTime();
+
+            double minScale = HighwayAngleFactor;
+            const double maxScale = 1.0;
+
+            const double hitTimeWindow = 0.1;
+
+            const float hitWindowPx = 20f;
+
+            int lanes = instrument.StringCount;
+
+            float hitboxY = renderSize.Height - ProHitboxOffset;
+
+            //float horizonY = startingPosition +
+            //    ((hitboxY - startingPosition) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
+
+            float trackCenterX = chartLeft + trackWidth / 2f;
+
+            double Clamp01(double v) =>
+                Math.Max(0.0, Math.Min(1.0, v));
+
+            double Lerp(double a, double b, double t) =>
+                a + (b - a) * t;
+
+            double GetProgress(double time)
+            {
+                double t = 1.0 -
+                    ((time - correctedTime) / PlaybackWindowRB);
+
+                return Clamp01(
+                    ProjectHighwayDepth(t, perspectiveRatio));
+            }
+
+            bool HasSustain(ProInstrumentNote note)
+            {
+                return note.NoteLength >= 0.25;
+            }
+
+            double GetVisualEnd(ProInstrumentNote note)
+            {
+                return note.NoteStart +
+                    GetVisualSustainLength(note.NoteLength);
+            }
+
+            bool IsVisible(ProInstrumentNote note)
+            {
+                if (note.NoteStart >
+                    correctedTime + PlaybackWindowRB)
+                    return false;
+
+                // Always preserve notes within the hitbox window.
+                if (IsAtHitbox(note))
+                    return true;
+
+                if (HasSustain(note))
+                    return correctedTime <= GetVisualEnd(note);
+
+                return correctedTime <= note.NoteStart;
+            }
+
+            bool IsSustainActive(ProInstrumentNote note)
+            {
+                return HasSustain(note) &&
+                    correctedTime >= note.NoteStart &&
+                    correctedTime <= GetVisualEnd(note);
+            }
+
+            bool IsAtHitbox(ProInstrumentNote note)
+            {
+                double p = GetProgress(note.NoteStart);
+
+                float y = (float)Lerp(
+                    horizonY, hitboxY + overshootPx, p);
+
+                return correctedTime >=
+                           note.NoteStart - hitTimeWindow &&
+                       correctedTime <=
+                           note.NoteStart + hitTimeWindow &&
+                       y >= hitboxY - hitWindowPx;
+            }
+
+            RectangleF GetGemRectangle(ProInstrumentNote note)
+            {
+                bool held = IsSustainActive(note) ||
+                            IsAtHitbox(note);
+
+                double p = held
+                    ? 1.0
+                    : GetProgress(note.NoteStart);
+
+                double scale = Lerp(minScale, maxScale, p);
+                double span = trackWidth * scale;
+                double laneWidth = span / lanes;
+
+                double spanLeft = trackCenterX - span / 2.0;
+
+                double cx = spanLeft +
+                    laneWidth * (note.StringIndex + 0.5);
+
+                float cy = held
+                    ? hitboxY
+                    : (float)Lerp(
+                        horizonY, hitboxY + overshootPx, p);
+
+                float width = (float)(laneWidth * (lanes == 6 ? 0.96 : 0.78));
+
+                float height = (float)Math.Max(
+                    5.0, Math.Min(28.0, laneWidth * 0.38));
+
+                return new RectangleF(
+                    (float)cx - width / 2f,
+                    cy - height / 2f,
+                    width,
+                    height);
+            }
+
+            var sustainingStrings = new bool[lanes];
+
+            foreach (var note in instrument.ChartedNotes)
+            {
+                if (note.NoteStart > correctedTime)
+                    break;
+
+                if (note.StringIndex < 0 ||
+                    note.StringIndex >= lanes ||
+                    note.IsGhost ||
+                    note.IsMuted)
+                    continue;
+
+                if (IsSustainActive(note))
+                {
+                    sustainingStrings[note.StringIndex] = true;
+                }
+            }
+
+            DrawProInstrumentHighwayRB(
+                graphics,
+                instrument,
+                startingPosition,
+                chartLeft,
+                trackWidth,
+                sustainingStrings,
+                correctedTime);
+
+            DrawBeatLines(
+                graphics,
+                correctedTime,
+                horizonY,
+                hitboxY,
+                overshootPx,
+                chartLeft,
+                trackWidth,
+                PlaybackWindowRB,
+                minScale,
+                maxScale,
+                perspectiveRatio);
+
+            var oldSmoothing = graphics.SmoothingMode;
+            var oldTextRendering = graphics.TextRenderingHint;
+
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+            var activeStrings = new bool[lanes];
+
+            try
+            {
+                // PASS 1: Draw sustain tails.
+
+                foreach (var note in instrument.ChartedNotes)
+                {
+                    if (note.NoteStart >
+                        correctedTime + PlaybackWindowRB)
+                        break;
+
+                    if (!IsVisible(note))
+                        continue;
+
+                    if (note.StringIndex < 0 ||
+                        note.StringIndex >= lanes)
+                        continue;
+
+                    if (note.IsGhost)
+                        continue;
+
+                    bool held = IsAtHitbox(note) ||
+                                IsSustainActive(note);
+
+                    if (held)
+                        activeStrings[note.StringIndex] = true;
+
+                    if (!HasSustain(note) || IsSustainActive(note))
+                        continue;
+
+                    double p = GetProgress(note.NoteStart);
+
+                    float sustainHeadY = held
+                        ? hitboxY
+                        : (float)Lerp(horizonY, hitboxY, p);
+
+                    Color tailColor = note.HasOD
+                        ? Color.White
+                        : ProStringColors[note.StringIndex];
+
+                    DrawSustainTail(
+                        graphics,
+                        note.NoteStart,
+                        tailColor,
+                        correctedTime,
+                        GetVisualEnd(note),
+                        note.StringIndex,
+                        chartLeft,
+                        trackWidth,
+                        horizonY,
+                        hitboxY,
+                        minScale,
+                        maxScale,
+                        perspectiveRatio,
+                        sustainHeadY,
+                        lanes);
+                }
+
+                // PASS 2: Draw stationary string receptors.
+
+                DrawProStringReceptors(
+                    graphics,
+                    instrument,
+                    chartLeft,
+                    trackWidth,
+                    hitboxY,
+                    activeStrings);
+
+                DrawProArpeggioShape(
+                    graphics,
+                    instrument,
+                    correctedTime,
+                    chartLeft,
+                    trackWidth,
+                    hitboxY);
+
+                // PASS 3: Draw playing events, farthest first.
+
+                // PASS 3: Draw playing events, farthest first.
+
+                for (int i = instrument.Events.Count - 1;
+                    i >= 0; i--)
+                {
+                    var chartEvent = instrument.Events[i];
+
+                    if (chartEvent.NoteStart >
+                        correctedTime + PlaybackWindowRB)
+                        continue;
+
+                    if (Math.Max(
+                        chartEvent.NoteEnd,
+                        chartEvent.NoteStart + hitTimeWindow)
+                        < correctedTime)
+                    {
+                        continue;
+                    }
+
+                    var visibleNotes = chartEvent.Notes
+                        .Where(n => IsVisible(n) &&
+                            n.StringIndex >= 0 &&
+                            n.StringIndex < lanes)
+                        .ToList();
+
+                    if (visibleNotes.Count == 0)
+                        continue;
+
+                    // --------------------------------------------
+                    // Draw chord frame behind the gems.
+                    // --------------------------------------------
+
+                    if (visibleNotes.Count > 1)
+                    {
+                        RectangleF frame =
+                            GetGemRectangle(visibleNotes[0]);
+
+                        RectangleF labelFrame =
+                            GetProUprightGemRectangle(frame);
+
+                        foreach (var note in visibleNotes)
+                        {
+                            RectangleF footprint =
+                                GetGemRectangle(note);
+
+                            frame = RectangleF.Union(
+                                frame, footprint);
+
+                            labelFrame = RectangleF.Union(
+                                labelFrame,
+                                GetProUprightGemRectangle(footprint));
+                        }
+
+                        frame.Inflate(3f, 3f);
+
+                        using (var brush = new SolidBrush(
+                            Color.FromArgb(65, Color.White)))
+                        using (var pen = new Pen(
+                            Color.FromArgb(175, Color.Silver), 1f))
+                        {
+                            FillAndDrawRoundedRectangle(
+                                graphics, brush, pen, frame);
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(
+                            chartEvent.ChordName))
+                        {
+                            labelFrame.Inflate(3f, 3f);
+
+                            DrawProUprightChordLabel(
+                                graphics,
+                                chartEvent.ChordName,
+                                labelFrame);
+                        }
+                    }
+
+                    // --------------------------------------------
+                    // Draw individual upright numbered gems.
+                    // Applies to both single notes and chords.
+                    // --------------------------------------------
+
+                    foreach (var note in visibleNotes)
+                    {
+                        RectangleF footprint =
+                            GetGemRectangle(note);
+
+                        RectangleF spriteRect =
+                            GetProUprightGemRectangle(footprint);
+
+                        bool glow = !note.IsGhost &&
+                            (IsAtHitbox(note) || IsSustainActive(note));
+
+                        Bitmap sprite = GetProGemSprite(note, glow);
+
+                        graphics.DrawImage(sprite, spriteRect);
+
+                        if (!note.IsGhost)
+                        {
+                            RectangleF faceRect =
+                                GetProUprightFaceRectangle(spriteRect);
+
+                            DrawProNoteTechnique(
+                                graphics, note, faceRect);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                graphics.SmoothingMode = oldSmoothing;
+                graphics.TextRenderingHint = oldTextRendering;
+            }
+        }
+
+        private void DrawProUprightChordLabel(
+            Graphics graphics,
+            string chordName,
+            RectangleF frame)
+        {
+            if (string.IsNullOrWhiteSpace(chordName))
+                return;
+
+            float fontSize = Math.Max(
+                8f, frame.Height * 0.30f);
+
+            using (var font = new Font(
+                FontFamily.GenericSansSerif,
+                fontSize,
+                FontStyle.Bold,
+                GraphicsUnit.Pixel))
+            using (var format = new StringFormat())
+            {
+                format.Alignment = StringAlignment.Center;
+                format.LineAlignment = StringAlignment.Center;
+
+                float labelHeight = fontSize * 1.4f;
+
+                var rect = new RectangleF(
+                    frame.Left - 30f,
+                    frame.Top - labelHeight - 2f,
+                    frame.Width + 60f,
+                    labelHeight);
+
+                // Subtle text shadow for readability.
+                var shadowRect = rect;
+                shadowRect.Offset(1f, 1f);
+
+                using (var shadow = new SolidBrush(
+                    Color.FromArgb(180, Color.Black)))
+                {
+                    graphics.DrawString(
+                        chordName, font, shadow,
+                        shadowRect, format);
+                }
+
+                // Floating white chord name.
+                using (var brush = new SolidBrush(Color.White))
+                {
+                    graphics.DrawString(
+                        chordName, font, brush,
+                        rect, format);
+                }
+            }
+        }
+
+        private CancellationTokenSource _albumArtCancellation;
+
+        private void CancelMissingAlbumArtLookup()
+        {
+            var previous = _albumArtCancellation;
+            _albumArtCancellation = null;
+
+            previous?.Cancel();
+        }
+
+        private void StartMissingAlbumArtLookup(int year = 0)
+        {
+            CancelMissingAlbumArtLookup();
+
+            if (PlayingSong == null)
+                return;
+
+            // Never replace existing song artwork.
+            if (File.Exists(CurrentSongArt) ||
+                File.Exists(CurrentSongArtBlurred))
+            {
+                return;
+            }
+
+            var cancellation = new CancellationTokenSource();
+            _albumArtCancellation = cancellation;
+
+            _ = LoadMissingAlbumArtAsync(
+                PlayingSong,
+                year,
+                cancellation);
+        }
+
+        private async Task LoadMissingAlbumArtAsync(
+            Song song,
+            int year,
+            CancellationTokenSource cancellation)
+        {
+            var token = cancellation.Token;
+
+            Image image = null;
+            Image preview = null;
+
+            try
+            {
+                var folder = Path.Combine(TempFolder, "iTunes");
+
+                var filename = Guid.NewGuid().ToString("N");
+
+                var outputPath = Path.Combine(folder, filename + ".png");
+                var outputBlurred = Path.Combine(folder,
+                    filename + "_blurred.png");
+
+                var request = new ArtworkRequest
+                {
+                    Album = song.Album,
+                    TrackTitle = song.Name,
+                    Artist = song.Artist,
+                    ReleaseYear = year > 0 ? year : song.Year
+                };
+
+                var downloaded = await ItunesArtworkDownloader.DownloadSongArtAsync(request, outputPath).ConfigureAwait(true);
+
+                token.ThrowIfCancellationRequested();
+
+                if (!downloaded || !File.Exists(outputPath))
+                    return;
+
+                if (!ReferenceEquals(PlayingSong, song))
+                    return;
+
+                Color bgColor = Color.AliceBlue;
+
+                // Perform all expensive image processing
+                // on a background thread.
+                await Task.Run(() =>
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    image = Tools.NemoLoadImage(outputPath);
+
+                    if (image == null)
+                        return;
+
+                    token.ThrowIfCancellationRequested();
+
+                    Tools.CreateBlurredArt(outputPath, outputBlurred);
+
+                    token.ThrowIfCancellationRequested();
+
+                    if (File.Exists(outputBlurred))
+                    {
+                        using (var bmp = (Bitmap)Image.FromFile(outputBlurred))
+                        {
+                            bgColor = Tools.GetMoodBackgroundFromBlurred(
+                                bmp, Color.AliceBlue, 28);
+                        }
+                    }
+
+                    token.ThrowIfCancellationRequested();
+
+                    // Prepare a separate image for the preview control.
+                    preview = new Bitmap(image);
+
+                }, token).ConfigureAwait(true);
+
+                // Back on the UI thread.
+                token.ThrowIfCancellationRequested();
+
+                if (image == null ||
+                    IsDisposed ||
+                    Disposing ||
+                    !ReferenceEquals(PlayingSong, song) ||
+                    !ReferenceEquals(_albumArtCancellation, cancellation))
+                {
+                    return;
+                }
+
+                CurrentSongArt = outputPath;
+
+                CurrentSongArtBlurred = File.Exists(outputBlurred)
+                    ? outputBlurred
+                    : "";
+
+                LargeAlbumArt = image;
+                image = null;
+
+                _cachedMoodColor = bgColor;
+
+                // Update the small preview without calling ChangeDisplay(),
+                // which would reload the image from disk.
+                if (!displayAlbumArt)
+                {
+                    picPreview.Image = preview;
+                    preview = null;
+
+                    picPreview.Cursor = Cursors.Hand;
+
+                    toolTip1.SetToolTip(picPreview,
+                        "Click to view album art");
+                }
+
+                // Only update the main visualization when appropriate.
+                if (displayAlbumArt &&
+                    !doFocusMode &&
+                    !doVerticalChart &&
+                    !doRockBandChart &&
+                    !doMIDIChart &&
+                    !IsVideoPlayingOnAnyScreen())
+                {
+                    if (secondScreen != null)
+                    {
+                        secondScreen.ChangeVisualsImage(LargeAlbumArt);
+
+                        SetSecondScreenBackColorIfChanged(bgColor);
+                        SetPicVisualsBackColorIfChanged(Color.AliceBlue);
+
+                        secondScreen.InvalidateVisuals();
+                    }
+                    else
+                    {
+                        SafeVisualsSetter(LargeAlbumArt);
+                        SetPicVisualsBackColorIfChanged(bgColor);
+
+                        picVisuals.Invalidate();
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+                when (token.IsCancellationRequested)
+            {
+                // Song changed or playback stopped.
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Background album art: " + ex);
+            }
+            finally
+            {
+                image?.Dispose();
+                preview?.Dispose();
+
+                if (ReferenceEquals(_albumArtCancellation, cancellation))
+                {
+                    _albumArtCancellation = null;
+                }
+
+                cancellation.Dispose();
+            }
+        }
+
+        private void ClearProGemSpriteCache()
+        {
+            foreach (var bitmap in _proGemSpriteCache.Values)
+            {
+                bitmap.Dispose();
+            }
+
+            _proGemSpriteCache.Clear();
+        }        
+
+        private void DrawProNoteTechnique(
+            Graphics graphics,
+            ProInstrumentNote note,
+            RectangleF rect)
+        {
+            float padding = Math.Max(
+                1f, rect.Height * 0.10f);
+
+            float penWidth = Math.Max(
+                1f, rect.Height * 0.07f);
+
+            using (var pen = new Pen(
+                Color.WhiteSmoke, penWidth))
+            {
+                // Hammer-on / pull-off
+                if (note.IsHOPO)
+                {
+                    var inner = rect;
+                    inner.Inflate(-padding, -padding);
+
+                    if (inner.Width > 0 && inner.Height > 0)
+                    {
+                        DrawRoundedRectangle(graphics, pen, inner);
+                    }
+                }
+
+                // Slide
+                if (note.IsSlide)
+                {
+                    float x1 = rect.Left + padding;
+                    float x2 = rect.Right - padding;
+
+                    float y1 = rect.Bottom - padding;
+                    float y2 = rect.Top + padding;
+
+                    if (note.SlideDirection < 0)
+                    {
+                        float temp = y1;
+                        y1 = y2;
+                        y2 = temp;
+                    }
+
+                    float w = rect.Width * 0.12f;
+
+                    graphics.DrawLine(
+                        pen,
+                        x1, y1,
+                        x1 + w, y2);
+
+                    graphics.DrawLine(
+                        pen,
+                        x2 - w, y1,
+                        x2, y2);
+                }
+
+                // Harmonic
+                if (note.IsHarmonic)
+                {
+                    var points = new[]
+                    {
+                new PointF(
+                    rect.Left + rect.Width / 2f,
+                    rect.Top + padding),
+
+                new PointF(
+                    rect.Right - padding,
+                    rect.Top + rect.Height / 2f),
+
+                new PointF(
+                    rect.Left + rect.Width / 2f,
+                    rect.Bottom - padding),
+
+                new PointF(
+                    rect.Left + padding,
+                    rect.Top + rect.Height / 2f)
+            };
+
+                    graphics.DrawPolygon(pen, points);
+                }
+            }
+
+            string technique = GetProTechniqueLabel(note);
+
+            if (string.IsNullOrEmpty(technique))
+                return;
+
+            float fontSize = Math.Max(
+                6f, rect.Height * 0.35f);
+
+            float maxWidth = rect.Width * 1.20f;
+
+            using (var format =
+                (StringFormat)StringFormat.GenericTypographic.Clone())
+            using (var brush = new SolidBrush(Color.White))
+            using (var background = new SolidBrush(
+                Color.FromArgb(220, Color.Black)))
+            {
+                format.FormatFlags |= StringFormatFlags.NoWrap;
+                format.Trimming = StringTrimming.None;
+
+                Font font = new Font(
+                    FontFamily.GenericSansSerif,
+                    fontSize,
+                    FontStyle.Bold,
+                    GraphicsUnit.Pixel);
+
+                try
+                {
+                    var size = graphics.MeasureString(
+                        technique,
+                        font,
+                        PointF.Empty,
+                        format);
+
+                    float labelPadding = Math.Max(
+                        1f, rect.Height * 0.05f);
+
+                    float availableWidth = Math.Max(
+                        1f, maxWidth - labelPadding * 2f);
+
+                    // Shrink combined labels to fit the gem.
+                    if (size.Width > availableWidth)
+                    {
+                        float fittedSize = Math.Max(
+                            1f,
+                            fontSize * availableWidth / size.Width);
+
+                        font.Dispose();
+
+                        font = new Font(
+                            FontFamily.GenericSansSerif,
+                            fittedSize,
+                            FontStyle.Bold,
+                            GraphicsUnit.Pixel);
+
+                        size = graphics.MeasureString(
+                            technique,
+                            font,
+                            PointF.Empty,
+                            format);
+                    }
+
+                    float labelWidth =
+                        size.Width + labelPadding * 2f;
+
+                    var labelRect = new RectangleF(
+                        rect.Left + (rect.Width - labelWidth) / 2f,
+                        rect.Top - size.Height / 2f,
+                        labelWidth,
+                        size.Height);
+
+                    FillRoundedRectangle(
+                        graphics, background, labelRect);
+
+                    graphics.DrawString(
+                        technique,
+                        font,
+                        brush,
+                        new PointF(
+                            labelRect.Left + labelPadding,
+                            labelRect.Top),
+                        format);
+                }
+                finally
+                {
+                    font.Dispose();
+                }
+            }
+        }
+
+        private static string GetProTechniqueLabel(
+    ProInstrumentNote note)
+        {
+            var techniques = new List<string>(4);
+
+            // Bend family
+            if (note.IsBendRelease)
+                techniques.Add("BR");
+            else if (note.IsPreBend)
+                techniques.Add("PB");
+            else if (note.IsHoldBend)
+                techniques.Add("HB");
+            else if (note.IsBend)
+                techniques.Add(GetProBendLabel(note));
+
+            // Harmonic family
+            if (note.IsTappedHarmonic)
+                techniques.Add("TH");
+            else if (note.IsPinchHarmonic)
+                techniques.Add("PH");
+
+            // Muting
+            if (note.IsPalmMuted)
+                techniques.Add("PM");
+
+            // Tapping
+            if (note.IsTap && !note.IsTappedHarmonic)
+                techniques.Add("T");
+
+            // Repeated articulation
+            if (note.IsTrill)
+                techniques.Add("TR");
+
+            if (note.IsTremolo)
+                techniques.Add("TM");
+
+            // Vibrato family
+            if (note.IsWideVibrato)
+                techniques.Add("WV");
+            else if (note.IsVibrato)
+                techniques.Add("V");
+
+            // Bass articulation
+            if (note.IsSlap)
+                techniques.Add("S");
+            else if (note.IsPop)
+                techniques.Add("P");
+
+            // Hammer-on / pull-off
+            if (note.IsHammerOn)
+                techniques.Add("H");
+            else if (note.IsPullOff)
+                techniques.Add("PO");
+
+            // Additional modifiers
+            if (note.IsAccent)
+                techniques.Add("A");
+
+            if (note.IsExtendedNote)
+                techniques.Add("EXT");
+
+            return string.Join(" ", techniques);
         }
 
         private void DrawFiveLaneNotes(Graphics graphics, MIDITrack instrument, int startingPosition, int ChartLeft, int trackWidth)
@@ -14033,18 +20726,15 @@ namespace cPlayer
             var renderSize = activeRenderingResolution;
             var correctedTime = GetCorrectedTime();
 
-            const double minScale = HighwayAngleFactor;
+            double minScale = HighwayAngleFactor;
             const double maxScale = 1.00;
 
             float hitboxY = renderSize.Height - 50f;
-            float horizonY = startingPosition + ((hitboxY - startingPosition) * horizonPercent);
+            //float horizonY = startingPosition + ((hitboxY - startingPosition) * horizonPercent);
+            float horizonY = GetHighwayHorizonY(hitboxY, HighwayAngleFactor);
 
-            // Tap notes disappear immediately after the hit.
-            // Increase this slightly, e.g. 0.025, for a tiny visual linger.
-            const double passedWindow = 0.00;
-
-            // Time window where the drum note is forced exactly onto the hitbox.
-            const double hitTimeWindow = 0.25;
+            // Time window for snapping and retaining notes at the hitbox.
+            const double hitTimeWindow = 0.10;
 
             // Pixel backup window, so we only snap when it is visually close too.
             const float hitWindowPx = 20f;
@@ -14060,11 +20750,11 @@ namespace cPlayer
                 PlaybackWindowRB,
                 minScale,
                 maxScale,
-                depthPower
+                perspectiveRatio
             );
 
             double ClampMin0(double v) => v < 0 ? 0 : v;
-            double EaseIn(double t) => Math.Pow(t, depthPower);
+            double EaseIn(double t) => ProjectHighwayDepth(t, perspectiveRatio);
             double Lerp(double a, double b, double t) => a + (b - a) * t;
 
             const int lanes = 4;
@@ -14082,8 +20772,8 @@ namespace cPlayer
                 if (note.NoteColor == ChartOrange && !doKicks) continue;
                 if (note.NoteColor != ChartOrange && doKicks) continue;
 
-                // Cull old drum notes so they do not stick after the hit.
-                if (correctedTime > note.NoteStart + passedWindow)
+                // Retain drum notes until the hitbox window expires.
+                if (correctedTime > note.NoteStart + hitTimeWindow)
                     continue;
 
                 // Raw p can exceed 1.0 after the note reaches/passes the hitbox.
@@ -14121,7 +20811,7 @@ namespace cPlayer
 
                     if (isAtHitbox)
                     {
-                        kickHeight *= 4f; 
+                        kickHeight *= 3f; 
                         TurnOnStrobes();
                     }
 
@@ -14130,12 +20820,11 @@ namespace cPlayer
                         graphics.FillRectangle(
                             solidBrush,
                             (float)(trackCenterX - laneSpan / 2.0),
-                            drawY,
+                            drawY + (kickHeight/2),
                             (float)laneSpan,
                             kickHeight
                         );
                     }
-
                     continue;
                 }
 
@@ -14443,6 +21132,12 @@ namespace cPlayer
                 ? MIDITools.LyricsHarm1.Lyrics
                 : MIDITools.LyricsVocals.Lyrics;
 
+            bool expandedLyrics =
+                doRockBandChart && doMIDINoVocals;
+
+            Font lyricsFont = expandedLyrics
+                ? _expandedLyricsFont : _lyricsFont;
+
             int harm1Y;
             int harm2Y;
             int harm3Y;
@@ -14474,49 +21169,105 @@ namespace cPlayer
                     harm1Y = vocalsHeight;
                 }
             }
-            else if (doRockBandChart && doMIDINoVocals)
+            else if (expandedLyrics)
             {
-                harm1Y = 0;
-                harm2Y = harm1Y + 24;
-                harm3Y = harm2Y + 24;
+                int rowCount = 1;
+
+                if (drawHarm2)
+                    rowCount++;
+
+                if (drawHarm3)
+                    rowCount++;
+
+                float rowHeight = lyricsFont.GetHeight(graphics);
+                const float rowGap = 8f;
+
+                float rowStep = rowHeight + rowGap;
+
+                float totalHeight =
+                    rowHeight + (rowCount - 1) * rowStep;
+
+                float centerY = size.Height * 0.24f;
+
+                float topY = Math.Max(
+                    0f, centerY - totalHeight / 2f);
+
+                harm1Y = (int)Math.Round(topY);
+
+                harm2Y = harm1Y;
+                harm3Y = harm1Y;
+
+                if (drawHarm2)
+                {
+                    harm2Y = (int)Math.Round(
+                        topY + rowStep);
+                }
+
+                if (drawHarm3)
+                {
+                    harm3Y = (int)Math.Round(
+                        topY + rowStep * (drawHarm2 ? 2 : 1));
+                }
             }
 
             if (doScrollingLyrics)
             {
                 if (drawHarm3)
                 {
-                    DrawLyricsScrolling(MIDITools.LyricsHarm3.Lyrics, _lyricsFont, Harm3Color, backColor, harm3Y, graphics);
+                    DrawLyricsScrolling(MIDITools.LyricsHarm3.Lyrics, lyricsFont, doHarmonyLyrics && doMIDINoVocals ? Harm3Color: Color.White, Harm3Color, harm3Y, graphics);
                 }
 
                 if (drawHarm2)
                 {
-                    DrawLyricsScrolling(MIDITools.LyricsHarm2.Lyrics, _lyricsFont, Harm2Color, backColor, harm2Y, graphics);
+                    DrawLyricsScrolling(MIDITools.LyricsHarm2.Lyrics, lyricsFont, doHarmonyLyrics && doMIDINoVocals ? Harm2Color : Color.White, Harm2Color, harm2Y, graphics);
                 }
 
-                DrawLyricsScrolling(mainLyrics, _lyricsFont, Harm1Color, backColor, harm1Y, graphics);
+                DrawLyricsScrolling(mainLyrics, lyricsFont, doHarmonyLyrics && doMIDINoVocals ? Harm1Color : Color.White, Harm1Color, harm1Y, graphics);
                 return;
             }
 
             if (doKaraokeLyrics)
             {
-                if (drawHarm3 && hasHarm3Phrases)
+                bool showHarm2 = drawHarm2 && hasHarm2Phrases;
+                bool showHarm3 = drawHarm3 && hasHarm3Phrases;
+
+                bool useHarmonyColors = showHarm2 || showHarm3;
+
+                if (showHarm3)
                 {
-                    DrawLyricsKaraoke(MIDITools.PhrasesHarm3.Phrases, MIDITools.LyricsHarm3.Lyrics, _lyricsFont, Harm3Color, backColor, harm3Y, graphics);
+                    DrawLyricsKaraoke(
+                        MIDITools.PhrasesHarm3.Phrases,
+                        MIDITools.LyricsHarm3.Lyrics,
+                        lyricsFont,
+                        doHarmonyLyrics && doMIDINoVocals ? Harm3Color : Color.White,
+                        Harm3Color,
+                        harm3Y,
+                        graphics,
+                        useHarmonyColors);
                 }
 
-                if (drawHarm2 && hasHarm2Phrases)
+                if (showHarm2)
                 {
-                    DrawLyricsKaraoke(MIDITools.PhrasesHarm2.Phrases, MIDITools.LyricsHarm2.Lyrics, _lyricsFont, Harm2Color, backColor, harm2Y, graphics);
+                    DrawLyricsKaraoke(
+                        MIDITools.PhrasesHarm2.Phrases,
+                        MIDITools.LyricsHarm2.Lyrics,
+                        lyricsFont,
+                        doHarmonyLyrics && doMIDINoVocals ? Harm2Color : Color.White,
+                        Harm2Color,
+                        harm2Y,
+                        graphics,
+                        useHarmonyColors);
                 }
 
                 DrawLyricsKaraoke(
                     mainPhrases,
                     mainLyrics,
-                    _lyricsFont,
-                    drawHarmonyLyrics || doMIDIHarm1onVocals ? Harm1Color : Color.White,
-                    backColor,
+                    lyricsFont,
+                    doHarmonyLyrics && doMIDINoVocals ? Harm1Color : (doMIDINoVocals ? Color.Gold : Color.White),
+                    Harm1Color,
                     harm1Y,
-                    graphics);
+                    graphics,
+                    useHarmonyColors);
 
                 return;
             }
@@ -14525,15 +21276,15 @@ namespace cPlayer
             {
                 if (drawHarm3 && hasHarm3Phrases)
                 {
-                    DrawLyricsStatic(MIDITools.PhrasesHarm3.Phrases, _lyricsFont, Harm3Color, backColor, harm3Y, graphics);
+                    DrawLyricsStatic(MIDITools.PhrasesHarm3.Phrases, lyricsFont, doHarmonyLyrics && doMIDINoVocals ? Harm3Color : Color.White, Harm3Color, harm3Y, graphics);
                 }
 
                 if (drawHarm2 && hasHarm2Phrases)
                 {
-                    DrawLyricsStatic(MIDITools.PhrasesHarm2.Phrases, _lyricsFont, Harm2Color, backColor, harm2Y, graphics);
+                    DrawLyricsStatic(MIDITools.PhrasesHarm2.Phrases, lyricsFont, doHarmonyLyrics && doMIDINoVocals ? Harm2Color : Color.White, Harm2Color, harm2Y, graphics);
                 }
 
-                DrawLyricsStatic(mainPhrases, _lyricsFont, Harm1Color, backColor, harm1Y, graphics);
+                DrawLyricsStatic(mainPhrases, lyricsFont, doHarmonyLyrics && doMIDINoVocals ? Harm1Color : Color.White, Harm1Color, harm1Y, graphics);
             }
         }
 
@@ -14544,14 +21295,14 @@ namespace cPlayer
             if (_lyricRowBgCache.TryGetValue(key, out var bmp))
                 return bmp;
 
-            bmp = new Bitmap(width, 26, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            bmp = new Bitmap(width, doMIDINoVocals ? 50 : 26, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
 
             using (var g = Graphics.FromImage(bmp))
             using (var overlayBrush = new SolidBrush(Color.FromArgb(doVerticalChart ? 255 : 128, foreColor)))
             {
                 g.Clear(Color.Transparent);
                 g.DrawImage(Resources.frostedglass75, 0, 1, width, 24);
-                g.FillRectangle(overlayBrush, 0, 1, width, 24);
+                g.FillRectangle(overlayBrush, 0, 1, width, doMIDINoVocals ? 50 : 48);
                 g.FillRectangle(_lightGrayBrush, 0, 0, width, 1);
                 g.FillRectangle(_lightGrayBrush, 0, 25, width, 1);
             }
@@ -14591,35 +21342,70 @@ namespace cPlayer
                 font.Name + "|" +
                 font.SizeInPoints.ToString("0.###") + "|" +
                 ((int)font.Style) + "|" +
-                color.ToArgb();
+                color.ToArgb() + "|" +
+                graphics.DpiX + "|" +
+                graphics.DpiY;
 
-            if (_simpleLyricLineCache.TryGetValue(key, out var cached))
-                return cached;
-
-            SizeF measured = graphics.MeasureString(text, font);
-            int width = Math.Max(1, (int)Math.Ceiling(measured.Width) + 8);
-            int height = Math.Max(1, (int)Math.Ceiling(measured.Height) + 4);
-
-            Bitmap bmp = new Bitmap(width, height);
-
-            using (Graphics gBmp = Graphics.FromImage(bmp))
-            using (Brush brush = new SolidBrush(color))
+            if (_simpleLyricLineCache.TryGetValue(
+                key, out var cached))
             {
-                gBmp.Clear(Color.Transparent);
-                gBmp.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                gBmp.DrawString(text, font, brush, new PointF(0, 0));
+                return cached;
             }
 
-            cached = new CachedSimpleLyricLine
+            using (var format =
+                (StringFormat)StringFormat.GenericTypographic.Clone())
             {
-                Key = key,
-                Bitmap = bmp,
-                Width = width,
-                Height = height
-            };
+                format.FormatFlags |=
+                    StringFormatFlags.MeasureTrailingSpaces |
+                    StringFormatFlags.NoWrap;
 
-            _simpleLyricLineCache[key] = cached;
-            return cached;
+                format.Trimming = StringTrimming.None;
+
+                SizeF measured = graphics.MeasureString(
+                    text, font, PointF.Empty, format);
+
+                int width = Math.Max(
+                    1, (int)Math.Ceiling(measured.Width) + 8);
+
+                int height = Math.Max(
+                    1, (int)Math.Ceiling(measured.Height) + 4);
+
+                Bitmap bmp = new Bitmap(
+                    width,
+                    height,
+                    System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+
+                bmp.SetResolution(
+                    graphics.DpiX, graphics.DpiY);
+
+                using (Graphics gBmp = Graphics.FromImage(bmp))
+                using (Brush brush = new SolidBrush(color))
+                {
+                    gBmp.Clear(Color.Transparent);
+
+                    gBmp.TextRenderingHint =
+                        System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+
+                    gBmp.DrawString(
+                        text,
+                        font,
+                        brush,
+                        new PointF(4f, 0f),
+                        format);
+                }
+
+                cached = new CachedSimpleLyricLine
+                {
+                    Key = key,
+                    Bitmap = bmp,
+                    Width = width,
+                    Height = height
+                };
+
+                _simpleLyricLineCache[key] = cached;
+
+                return cached;
+            }
         }
 
         private void ClearSimpleLyricLineCache()
@@ -14648,18 +21434,38 @@ namespace cPlayer
             var renderSize = activeRenderingResolution;//new Size(1920, 1080);
             double time = GetCorrectedTime();
 
-            var rowBg = GetLyricRowBackground(renderSize.Width, foreColor);
-            graphics.DrawImageUnscaled(rowBg, 0, posY - 1);
+            bool expanded = UseExpandedLyrics();
+
+            if (!expanded)
+            {
+                var rowBg = GetLyricRowBackground(
+                    renderSize.Width, backColor);
+
+                graphics.DrawImageUnscaled(
+                    rowBg, 0, posY - 1);
+            }
 
             LyricPhrase phrase = null;
             int phraseCount = phraseList.Count;
+
+            double lookAhead = expanded
+                ? ExpandedLyricsLookAhead
+                : 0.0;
 
             for (int i = 0; i < phraseCount; i++)
             {
                 var current = phraseList[i];
 
                 if (current.PhraseStart > time)
+                {
+                    if (phrase == null &&
+                        current.PhraseStart <= time + lookAhead)
+                    {
+                        phrase = current;
+                    }
+
                     break;
+                }
 
                 if (current.PhraseEnd >= time)
                     phrase = current;
@@ -14679,18 +21485,126 @@ namespace cPlayer
 
             string processedLine = line.Replace("‿", " ");
 
-            var cachedLine = GetSimpleLyricLineBitmap(graphics, processedLine, font, Color.White);
+            Font drawFont = font;
+
+            if (expanded)
+            {
+                using (var format =
+                    (StringFormat)StringFormat.GenericTypographic.Clone())
+                {
+                    format.FormatFlags |=
+                        StringFormatFlags.MeasureTrailingSpaces;
+
+                    drawFont = GetFittedLyricsFont(
+                        graphics,
+                        processedLine,
+                        font,
+                        renderSize.Width * 0.94f,
+                        format);
+                }
+            }
+
+            var cachedLine = GetSimpleLyricLineBitmap(
+                graphics,
+                processedLine,
+                drawFont,
+                foreColor);
 
             if (cachedLine != null)
             {
-                int left = (renderSize.Width - cachedLine.Width) / 2;
-                graphics.DrawImageUnscaled(cachedLine.Bitmap, left, posY - 6);
+                int left =
+                    (renderSize.Width - cachedLine.Width) / 2;
+
+                int top = posY - 6;
+
+                if (expanded)
+                {
+                    top = posY + (int)Math.Round(
+                        (font.GetHeight(graphics) -
+                         drawFont.GetHeight(graphics)) / 2f);
+                }
+
+                graphics.DrawImageUnscaled(
+                    cachedLine.Bitmap,
+                    left,
+                    top);
             }
         }
 
-        private void InitBASS()
+        private readonly Dictionary<int, Font> _fittedLyricsFonts =
+        new Dictionary<int, Font>();
+
+        private bool UseExpandedLyrics()
         {
-            //initialize BASS            
+            return doRockBandChart && doMIDINoVocals;
+        }
+
+        private Font GetFittedLyricsFont(
+    Graphics graphics,
+    string text,
+    Font preferredFont,
+    float availableWidth,
+    StringFormat format)
+        {
+            if (string.IsNullOrEmpty(text) ||
+                availableWidth <= 0)
+            {
+                return preferredFont;
+            }
+
+            float textWidth = graphics.MeasureString(
+                text,
+                preferredFont,
+                PointF.Empty,
+                format).Width;
+
+            if (textWidth <= availableWidth)
+                return preferredFont;
+
+            int fittedSize = Math.Max(1,
+                (int)Math.Floor(
+                    preferredFont.Size *
+                    availableWidth / textWidth));
+
+            if (fittedSize >= preferredFont.Size)
+                return preferredFont;
+
+            while (fittedSize > 0)
+            {
+                if (!_fittedLyricsFonts.TryGetValue(
+                    fittedSize, out Font fittedFont))
+                {
+                    fittedFont = new Font(
+                        preferredFont.FontFamily,
+                        fittedSize,
+                        preferredFont.Style,
+                        preferredFont.Unit);
+
+                    _fittedLyricsFonts.Add(
+                        fittedSize, fittedFont);
+                }
+
+                float fittedWidth = graphics.MeasureString(
+                    text,
+                    fittedFont,
+                    PointF.Empty,
+                    format).Width;
+
+                if (fittedWidth <= availableWidth ||
+                    fittedSize == 1)
+                {
+                    return fittedFont;
+                }
+
+                fittedSize--;
+            }
+
+            return preferredFont;
+        }
+
+        private void InitBASS()
+        {         
+             //initialize BASS            
             if (Bass.BASS_Init(-1, 44100, BASSInit.BASS_DEVICE_DEFAULT, IntPtr.Zero))
             {
                 Bass.BASS_SetConfig(BASSConfig.BASS_CONFIG_BUFFER, BassBuffer);
@@ -14702,59 +21616,170 @@ namespace cPlayer
             }
         }
 
-        private bool PrepMixerRB3(bool isM4A = false)
+        private bool PrepMixerRB3(bool isFNF = false, bool isXMA = false, bool isWEM = false)
         {
-            BassStreams.Clear();
-            Bass.BASS_ChannelFree(BassStream);
+            StopBASS();
             try
             {
-                if (isM4A)
+                if (isFNF)
                 {
-                    BassStream = Bass.BASS_StreamCreateFile(activeM4AFile, 0L, 0L, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                    if (!File.Exists(CurrentSongAudioPath))
+                        return false;
+
+                    if (TryGetPreparedDecoder(
+                        CurrentSongAudioPath, true, out int stream))
+                    {
+                        BassStream = stream;
+
+                        Debug.WriteLine(
+                            "[FNF] Reusing preloaded audio stream");
+                    }
+                    else
+                    {
+                        BassStream = BassOpus.BASS_OPUS_StreamCreateFile(
+                            CurrentSongAudioPath, 0L, 0L,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+                    }
+                }
+                else if (isXMA)
+                {
+                    if (!File.Exists(CurrentSongAudioPath))
+                        return false;
+
+                    if (TryGetPreparedDecoder(
+                        CurrentSongAudioPath, true, out int stream))
+                    {
+                        BassStream = stream;
+
+                        Debug.WriteLine(
+                            "[PG] Reusing preloaded XMA decoder");
+                    }
+                    else
+                    {
+                        BassStream = BASS_VGMSTREAM_StreamCreate(
+                            CurrentSongAudioPath,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+                    }
+                }
+                else if (isWEM)
+                {
+                    if (!File.Exists(CurrentSongAudioPath))
+                        return false;
+
+                    var prepared = CurrentPreparedSong;
+
+                    if (prepared != null &&
+                        PlayingSong != null &&
+                        prepared.Matches(PlayingSong) &&
+                        prepared.TryTakePreparedStream(
+                            CurrentSongAudioPath, out int stream))
+                    {
+                        BassStream = stream;
+
+                        Debug.WriteLine("[RS] Reusing preloaded audio stream");
+                    }
+                    else
+                    {
+                        BassStream = BASS_VGMSTREAM_StreamCreate(
+                            CurrentSongAudioPath,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+                    }
                 }
                 else
                 {
-                    BassStream = Bass.BASS_StreamCreateFile(nautilus.GetOggStreamIntPtr(), 0L, nautilus.PlayingSongOggData.Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-                    BassStreams.Add(BassStream);
+                    var audio = CurrentPreparedSong?.AudioData;
+
+                    if (audio == null || audio.Length == 0)
+                        return false;
+
+                    playingAudioHandle = GCHandle.Alloc(
+                        audio, GCHandleType.Pinned);
+
+                    BassStream = Bass.BASS_StreamCreateFile(
+                        playingAudioHandle.AddrOfPinnedObject(),
+                        0L,
+                        audio.Length,
+                        BASSFlag.BASS_STREAM_DECODE |
+                        BASSFlag.BASS_SAMPLE_FLOAT);
                 }
                 if (BassStream == 0)
                 {
                     MessageBox.Show("Failed to process that stream, can't play song", "Error", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     return false;
                 }
+                BassStreams.Add(BassStream);
 
                 // create a decoder for the input file(s)
                 var channel_info = Bass.BASS_ChannelGetInfo(BassStream);
 
                 // create a stereo mixer with same frequency rate as the input file(s)
                 BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_MIXER_END | BASSFlag.BASS_SAMPLE_FLOAT);
-                BassMix.BASS_Mixer_StreamAddChannel(BassMixer, BassStream, BASSFlag.BASS_MIXER_MATRIX | BASSFlag.BASS_MIXER_CHAN_BUFFER);
-
-                if (isM4A)
+                if (BassMixer == 0 ||
+                 !BassMix.BASS_Mixer_StreamAddChannel(
+                     BassMixer,
+                     BassStream,
+                     BASSFlag.BASS_MIXER_MATRIX |
+                     BASSFlag.BASS_MIXER_CHAN_BUFFER))
                 {
-                    ActiveSongData.ChannelsDrums = 2;
-                    PlayingSong.ChannelsDrums = 2;
-                    ActiveSongData.ChannelsBassStart = 0;
-                    ActiveSongData.ChannelsBass = 2;
-                    PlayingSong.ChannelsBass = 2;
-                    ActiveSongData.ChannelsBassStart = 2;
-                    ActiveSongData.ChannelsGuitar = 2;
-                    PlayingSong.ChannelsGuitar = 2;
-                    ActiveSongData.ChannelsGuitarStart = 4;
-                    ActiveSongData.ChannelsVocals = 2;
-                    PlayingSong.ChannelsVocals = 2;
-                    ActiveSongData.ChannelsVocalsStart = 6;
-                    PlayingSong.ChannelsBacking = 2;
-                    ActiveSongData.ChannelsTotal = 10;
-                    PlayingSong.ChannelsTotal = 10;
+                    return false;
+                }
+
+                if (isXMA)
+                {
+                    PlayingSong.ChannelsDrums = ActiveSongData.ChannelsDrums;
+                    PlayingSong.ChannelsDrumsStart = ActiveSongData.ChannelsDrumsStart;
+                    PlayingSong.ChannelsVocals = ActiveSongData.ChannelsVocals;
+                    PlayingSong.ChannelsVocalsStart = ActiveSongData.ChannelsVocalsStart;
+                    PlayingSong.ChannelsGuitar = ActiveSongData.ChannelsGuitar;
+                    PlayingSong.ChannelsGuitarStart = ActiveSongData.ChannelsGuitarStart;
+                    PlayingSong.ChannelsTotal = ActiveSongData.ChannelsTotal;
+                    PlayingSong.ChannelsBacking = PlayingSong.ChannelsTotal - PlayingSong.ChannelsDrums - PlayingSong.ChannelsVocals - PlayingSong.ChannelsGuitar;                    
+                    ActiveSongData.AttenuationValues = "";
+                    ActiveSongData.PanningValues = "";
+
+                    ActiveSong.Length = ActiveSongData.Length;
+                    lblDuration.Text = Parser.GetSongDuration(ActiveSong.Length.ToString(CultureInfo.InvariantCulture));
+                }
+                else if (isWEM)
+                {
+                    PlayingSong.ChannelsDrums = 0;
+                    PlayingSong.ChannelsDrumsStart = 0;
+                    PlayingSong.ChannelsVocals = 0;
+                    PlayingSong.ChannelsVocalsStart = 0;
+                    PlayingSong.ChannelsGuitar = 0;
+                    PlayingSong.ChannelsGuitarStart = 0;
+                    PlayingSong.ChannelsBass = 0;
+                    PlayingSong.ChannelsBassStart = 0;
+                    PlayingSong.ChannelsKeys = 0;
+                    PlayingSong.ChannelsKeysStart = 0;
+                    PlayingSong.ChannelsCrowd = 0;
+
+                    PlayingSong.ChannelsTotal = channel_info.chans;
+                    PlayingSong.ChannelsBacking = channel_info.chans;
+
+                    ActiveSongData.ChannelsTotal = channel_info.chans;
                     ActiveSongData.AttenuationValues = "";
                     ActiveSongData.PanningValues = "";
 
                     var len = Bass.BASS_ChannelGetLength(BassStream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(BassStream, len); // the total time length
-                    ActiveSongData.Length = (int)(totaltime * 1000);
+
+                    if (len > 0)
+                    {
+                        var totaltime = Bass.BASS_ChannelBytes2Seconds(
+                            BassStream, len);
+
+                        ActiveSongData.Length = (int)Math.Round(
+                            totaltime * 1000.0);
+                    }
+
                     ActiveSong.Length = ActiveSongData.Length;
-                    lblDuration.Text = Parser.GetSongDuration(ActiveSong.Length.ToString(CultureInfo.InvariantCulture));
+
+                    lblDuration.Text = Parser.GetSongDuration(
+                        ActiveSong.Length.ToString(
+                            CultureInfo.InvariantCulture));
                 }
 
                 //get and apply channel matrix
@@ -14792,31 +21817,66 @@ namespace cPlayer
         private readonly Dictionary<string, List<int>> StemStreams =
         new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
 
-        private bool PrepMixerPC(IList<string> audioFiles, out int mixer, out List<int> NextSongStreams)
+        private bool PrepMixerPC(IList<string> audioFiles)
         {
-            BassStreams.Clear();
-            StemStreams.Clear();
+            StopBASS();
             try
             {
-                var audioFile = opusFiles.Any() ? opusFiles[0] : (mp3Files.Any() ? mp3Files[0] : (wavFiles.Any() ? wavFiles[0] : oggFiles[0]));
-                if (opusFiles.Any())
+                var audioFile = audioFiles.FirstOrDefault(
+                f => !string.IsNullOrWhiteSpace(f) && File.Exists(f));
+
+                if (audioFile == null)
                 {
-                    BassStream = BassOpus.BASS_OPUS_StreamCreateFile(audioFile, 0, 0, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-                }
-                else //OGG or MP3 or WAV
-                {
-                    BassStream = Bass.BASS_StreamCreateFile(audioFile, 0, 0, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                    return false;
                 }
 
-                // create a decoder for the audio file(s)
-                var channel_info = Bass.BASS_ChannelGetInfo(BassStream);
-                Bass.BASS_StreamFree(BassStream);
+                var ext = Path.GetExtension(audioFile).TrimStart('.').ToLowerInvariant();
+
+                bool borrowed = TryGetPreparedDecoder(
+                    audioFile, false, out int probeStream);
+
+                if (!borrowed)
+                {
+                    switch (Path.GetExtension(audioFile).ToLowerInvariant())
+                    {
+                        case ".clt":
+                            probeStream = CreateBandFuseStream(audioFile);
+                            break;
+
+                        case ".opus":
+                            probeStream = BassOpus.BASS_OPUS_StreamCreateFile(
+                                audioFile, 0, 0,
+                                BASSFlag.BASS_STREAM_DECODE |
+                                BASSFlag.BASS_SAMPLE_FLOAT);
+                            break;
+
+                        default:
+                            probeStream = Bass.BASS_StreamCreateFile(
+                                audioFile, 0, 0,
+                                BASSFlag.BASS_STREAM_DECODE |
+                                BASSFlag.BASS_SAMPLE_FLOAT);
+                            break;
+                    }
+                }
+
+                if (probeStream == 0)
+                {
+                    return false;
+                }
+
+                var channel_info = Bass.BASS_ChannelGetInfo(probeStream);
+
+                if (!borrowed)
+                {
+                    Bass.BASS_StreamFree(probeStream);
+                }
 
                 // create a stereo mixer with same frequency rate as the input file
                 BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_MIXER_END);//BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                if (BassMixer == 0)
+                    return false;
 
                 var folder = Path.GetDirectoryName(audioFile) + "\\";
-                var ext = opusFiles.Any() ? "opus" : (mp3Files.Any() ? "mp3" : (wavFiles.Any() ? "wav" : "ogg"));
                 var drums = folder + "drums." + ext;
                 var drums1 = folder + "drums_1." + ext;
                 var drums2 = folder + "drums_2." + ext;
@@ -14828,6 +21888,7 @@ namespace cPlayer
                 var guitar1 = folder + "guitar_1." + ext;
                 var guitar2 = folder + "guitar_2." + ext;
                 var keys = folder + "keys." + ext;
+                var keyboard = folder + "keyboard." + ext;
                 var vocals = folder + "vocals." + ext;
                 var vocals1 = folder + "vocals_1." + ext;
                 var vocals2 = folder + "vocals_2." + ext;
@@ -14845,15 +21906,32 @@ namespace cPlayer
                     ActiveSongData.ChannelsBass = 2;
                     PlayingSong.ChannelsBass = 2;
                 }
-                if (File.Exists(guitar) || File.Exists(guitar1) || File.Exists(guitar2))
+
+                if (isBandFuse)
                 {
-                    ActiveSongData.ChannelsGuitar = 2;
-                    PlayingSong.ChannelsGuitar = 2;
+                    ActiveSongData.ChannelsGuitar =
+                        PlayingSong.ChannelsGuitar =
+                            File.Exists(guitar1) ? 2 : 0;
+
+                    ActiveSongData.ChannelsKeys =
+                        PlayingSong.ChannelsKeys =
+                            File.Exists(guitar2) ? 2 : 0;
                 }
-                if (File.Exists(keys))
+                else
                 {
-                    ActiveSongData.ChannelsKeys = 2;
-                    PlayingSong.ChannelsKeys = 2;
+                    if (File.Exists(guitar) ||
+                        File.Exists(guitar1) ||
+                        File.Exists(guitar2))
+                    {
+                        ActiveSongData.ChannelsGuitar = 2;
+                        PlayingSong.ChannelsGuitar = 2;
+                    }
+
+                    if (File.Exists(keys) || File.Exists(keyboard))
+                    {
+                        ActiveSongData.ChannelsKeys = 2;
+                        PlayingSong.ChannelsKeys = 2;
+                    }
                 }
                 if (File.Exists(vocals) || File.Exists(vocals1) || File.Exists(vocals2))
                 {
@@ -14865,8 +21943,8 @@ namespace cPlayer
                     ActiveSongData.ChannelsCrowd = 2;
                     PlayingSong.ChannelsCrowd = 2;
                 }
-                if (File.Exists(song))
-                {                    
+                if (File.Exists(backing) || File.Exists(song))
+                {
                     PlayingSong.ChannelsBacking = 2;
                 }
 
@@ -14896,28 +21974,50 @@ namespace cPlayer
                         AddAudioToMixer(rhythm, "rhythm");
                     }
                 }
-                if (doAudioGuitar)
+                
+                if (isBandFuse)
                 {
-                    if (File.Exists(guitar))
+                    if (doAudioGuitar && File.Exists(guitar1))
                     {
-                        AddAudioToMixer(guitar, "guitar");
+                        AddAudioToMixer(guitar1, "guitar");
                     }
-                    else
+
+                    if (doAudioKeys && File.Exists(guitar2))
                     {
-                        var split_guitar = new List<string> { guitar1, guitar2 };
-                        foreach (var gtr in split_guitar.Where(File.Exists))
-                        {
-                            AddAudioToMixer(gtr, "gtr");
-                        }
-                    }
-                    if (File.Exists(rhythm) && !File.Exists(bass))
-                    {
-                        AddAudioToMixer(rhythm, "rhythm");
+                        AddAudioToMixer(guitar2, "keys");
                     }
                 }
-                if (doAudioKeys && File.Exists(keys))
+                else
                 {
-                    AddAudioToMixer(keys, "keys");
+                    if (doAudioGuitar)
+                    {
+                        if (File.Exists(guitar))
+                        {
+                            AddAudioToMixer(guitar, "guitar");
+                        }
+                        else
+                        {
+                            var split_guitar = new List<string>
+                            {
+                                guitar1, guitar2
+                            };
+
+                            foreach (var gtr in split_guitar.Where(File.Exists))
+                            {
+                                AddAudioToMixer(gtr, "gtr");
+                            }
+                        }
+
+                        if (File.Exists(rhythm) && !File.Exists(bass))
+                        {
+                            AddAudioToMixer(rhythm, "rhythm");
+                        }
+                    }
+
+                    if (doAudioKeys && File.Exists(keys))
+                    {
+                        AddAudioToMixer(keys, "keys");
+                    }
                 }
                 if (doAudioVocals)
                 {
@@ -14948,6 +22048,10 @@ namespace cPlayer
                     {
                         AddAudioToMixer(guitar, "backing");
                     }
+                    if (File.Exists(keyboard)) //this is observed only on Sound System
+                    {
+                        AddAudioToMixer(keyboard, "backing");
+                    }
                 }
                 if (doAudioCrowd && File.Exists(crowd))
                 {
@@ -14956,33 +22060,38 @@ namespace cPlayer
             }
             catch
             {
-                mixer = 0;
-                NextSongStreams = null;
                 return false;
             }
-            mixer = BassMixer;
-            NextSongStreams = BassStreams;
-            return true;
+            return BassMixer != 0 && BassStreams.Count > 0;
         }
+
+        private GCHandle playingAudioHandle;
 
         private void AddAudioToMixer(string audioFile, string stem)
         {
-            int stream;
+            if (!TryGetPreparedDecoder(
+                audioFile, true, out int stream))
+            {
+                switch (Path.GetExtension(audioFile).ToLowerInvariant())
+                {
+                    case ".clt":
+                        stream = CreateBandFuseStream(audioFile);
+                        break;
 
-            if (Path.GetExtension(audioFile).Equals(".opus",
-                StringComparison.OrdinalIgnoreCase))
-            {
-                stream = BassOpus.BASS_OPUS_StreamCreateFile(
-                    audioFile, 0, 0,
-                    BASSFlag.BASS_STREAM_DECODE |
-                    BASSFlag.BASS_SAMPLE_FLOAT);
-            }
-            else
-            {
-                stream = Bass.BASS_StreamCreateFile(
-                    audioFile, 0, 0,
-                    BASSFlag.BASS_STREAM_DECODE |
-                    BASSFlag.BASS_SAMPLE_FLOAT);
+                    case ".opus":
+                        stream = BassOpus.BASS_OPUS_StreamCreateFile(
+                            audioFile, 0, 0,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+                        break;
+
+                    default:
+                        stream = Bass.BASS_StreamCreateFile(
+                            audioFile, 0, 0,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+                        break;
+                }
             }
 
             if (stream == 0)
@@ -15039,7 +22148,10 @@ namespace cPlayer
             }
         }
 
-        private async Task StartPlaybackAsync(bool doFade, bool doNext, bool PlayAudio = true)
+        private async Task StartPlaybackAsync(
+            bool doFade,
+            bool PlayAudio = true,
+            bool drawingPrepared = false)
         {
             ResetStageKitAnimation();
             ClearKaraokeLineCache();
@@ -15047,13 +22159,8 @@ namespace cPlayer
             ClearRBKaraokeStaticBackgroundCache();
             ResetStageKitDrumTriggers();
 
-            doUseBackgroundVideosLast = false; // reset for new song
-            doUseBackgroundImagesLast = false; // reset for new song
-
-            if (doRockBandChart) //rock band style / prebuild the track animations
-            {
-                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
-            }
+            doUseBackgroundVideosLast = false;
+            doUseBackgroundImagesLast = false;
 
             if (GIFOverlay != null)
             {
@@ -15062,6 +22169,7 @@ namespace cPlayer
             }
 
             var img = displayAlbumArt ? LargeAlbumArt : null;
+
             if (secondScreen != null)
             {
                 secondScreen.ChangeVisualsImage(img);
@@ -15073,247 +22181,159 @@ namespace cPlayer
 
             if (PlayAudio)
             {
-                if ((!yarg.Checked && !fortNite.Checked && !guitarHero.Checked && !powerGig.Checked && !bandFuse.Checked) && (CurrentSongAudio == null || CurrentSongAudio.Length == 0))
+                var prepared = CurrentPreparedSong;
+
+                if (PlayingSong == null ||
+                    prepared == null ||
+                    !prepared.Matches(PlayingSong))
                 {
-                    if (AlreadyTried || lstPlaylist.SelectedItems.Count == 0)
-                    {
-                        var msg = "Audio file (*.mogg) for song '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' is missing";
-                        MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        StopPlayback();
-                        AlreadyTried = false;
-                    }
-                    else
-                    {
-                        AlreadyTried = true;
-                        doSongPlayback();
-                    }
+                    MessageBox.Show(
+                        "No prepared audio available for playback.",
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Exclamation);
+
+                    StopPlayback();
                     return;
                 }
 
-                var directory = Path.GetDirectoryName(PlayingSong.Location);
-                if (yarg.Checked && !string.IsNullOrEmpty(sngPath))
+                if (!TryPrepareCurrentMixer(prepared))
                 {
-                    directory = Application.StartupPath + "\\temp\\";
-                }
-                else if (rockSmith.Checked && !string.IsNullOrEmpty(psarcPath))
-                {
-                    directory = psarcPath;
-                }
-                else if (guitarHero.Checked && !string.IsNullOrEmpty(ghwtPath))
-                {
-                    directory = ghwtPath;
-                }
-                else if (powerGig.Checked && !string.IsNullOrEmpty(XMA_EXT_PATH))
-                {
-                    directory = XMA_EXT_PATH;
-                }
-                else if (bandFuse.Checked && !string.IsNullOrEmpty(BandFusePath))
-                {
-                    directory = Application.StartupPath + "\\temp\\";
-                }
-                oggFiles = Directory.GetFiles(directory, "*.ogg", SearchOption.TopDirectoryOnly);
-                opusFiles = Directory.GetFiles(directory, "*.opus", SearchOption.TopDirectoryOnly);
-                mp3Files = Directory.GetFiles(directory, "*.mp3", SearchOption.TopDirectoryOnly);
-                wavFiles = Directory.GetFiles(directory, "*.wav", SearchOption.TopDirectoryOnly);
+                    MessageBox.Show(
+                        "Error preparing audio mixer - can't play that song",
+                        AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Exclamation);
 
-                if (fortNite.Checked && !string.IsNullOrEmpty(activeM4AFile))
-                {
-                    if (!PrepMixerRB3(true))
-                    {
-                        MessageBox.Show("Error preparing audio mixer - can't play that song", AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        StopPlayback();
-                        return;
-                    }
+                    StopPlayback();
+                    return;
                 }
-                else if ((SafeChecked(yarg) || SafeChecked(fortNite) || SafeChecked(guitarHero) || SafeChecked(powerGig) || SafeChecked(bandFuse)) && (oggFiles.Any() || opusFiles.Any() || mp3Files.Any() || wavFiles.Any()))
+
+                ValidatePlaybackDuration();
+                IntroSilence = prepared.IntroSilence;
+                OutroSilence = prepared.OutroSilence;
+
+                AlreadyFading = false;
+
+                double startAt = PlaybackSeconds;
+
+                if (startAt == 0 &&
+                    skipIntroOutroSilence.Checked &&
+                    IntroSilence > 0)
                 {
-                    List<string> AudioFiles;
-                    if (opusFiles.Any())
-                    {
-                        if (!opusFiles.Any())
-                        {
-                            var msg = "Audio files (*.opus) for song '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' are missing";
-                            MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                            StopPlayback();
-                            return;
-                        }
-                        AudioFiles = opusFiles.ToList();
-                    }
-                    else if (mp3Files.Any())
-                    {
-                        if (!mp3Files.Any())
-                        {
-                            var msg = "Audio files (*.mp3) for song '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' are missing";
-                            MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                            StopPlayback();
-                            return;
-                        }
-                        AudioFiles = mp3Files.ToList();
-                    }
-                    else if (wavFiles.Any())
-                    {
-                        if (!wavFiles.Any())
-                        {
-                            var msg = "Audio files (*.wav) for song '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' are missing";
-                            MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                            StopPlayback();
-                            return;
-                        }
-                        AudioFiles = wavFiles.ToList();
-                    }
-                    else
-                    {
-                        if (!oggFiles.Any())
-                        {
-                            var msg = "Audio files (*.ogg) for song '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' are missing";
-                            MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                            StopPlayback();
-                            return;
-                        }
-                        AudioFiles = oggFiles.ToList();
-                    }
-                    int mixer;
-                    List<int> streams;
-
-                    //temporarily enable all stems for creating loose stems stream
-                    var drums = doAudioDrums;
-                    var bass = doAudioBass;
-                    var guitar = doAudioGuitar;
-                    var keys = doAudioKeys;
-                    var vocals = doAudioVocals;
-                    var backing = doAudioBacking;
-                    var crowd = doAudioCrowd;
-
-                    doAudioDrums = true;
-                    doAudioBass = true;
-                    doAudioGuitar = true;
-                    doAudioKeys = true;
-                    doAudioVocals = true;
-                    doAudioBacking = true;
-                    doAudioCrowd = true;
-
-                    if (!PrepMixerPC(AudioFiles, out mixer, out streams))
-                    {
-                        const string msg = "Error preparing audio mixer - can't play that song";
-                        MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        StopPlayback();
-                        doAudioDrums = drums;
-                        doAudioBass = bass;
-                        doAudioGuitar = guitar;
-                        doAudioKeys = keys;
-                        doAudioVocals = vocals;
-                        doAudioBacking = backing;
-                        doAudioCrowd = crowd;
-                        return;
-                    }
-                    doAudioDrums = drums;
-                    doAudioBass = bass;
-                    doAudioGuitar = guitar;
-                    doAudioKeys = keys;
-                    doAudioVocals = vocals;
-                    doAudioBacking = backing;
-                    doAudioCrowd = crowd;
+                    startAt = IntroSilence;
                 }
-                else
+
+                if (!TrySeekAllAudioStreams(startAt))
                 {
-                    if (File.Exists(CurrentSongAudioPath))
+                    Debug.WriteLine(
+                        "[PLAYBACK] Initial seek failed; returning to start.");
+
+                    startAt = 0.0;
+
+                    if (!TrySeekAllAudioStreams(startAt))
                     {
-                        if (Path.GetExtension(CurrentSongAudioPath) == ".mogg")
-                        {
-                            if (!nautilus.DecM(File.ReadAllBytes(CurrentSongAudioPath), false, doNext, DecryptMode.ToMemory))
-                            {
-                                var msg = "Audio file for '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' failed to decrypt, can't play it";
-                                MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                StopPlayback();
-                                return;
-                            }
-                        }
-                        else if (Path.GetExtension(CurrentSongAudioPath) == ".yarg_mogg")
-                        {
-                            if (!nautilus.DecY(CurrentSongAudioPath, DecryptMode.ToMemory))
-                            {
-                                var msg = "Audio file for '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' failed to decrypt, can't play it";
-                                MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                StopPlayback();
-                                return;
-                            }
-                        }
-                    }
-                    if (nautilus.PlayingSongOggData == null && nautilus.NextSongOggData != null)
-                    {
-                        nautilus.PlayingSongOggData = nautilus.NextSongOggData;
-                    }
-                    if (nautilus.PlayingSongOggData == null || nautilus.PlayingSongOggData.Length == 0)
-                    {
-                        if (!nautilus.DecM(CurrentSongAudio, false, false, DecryptMode.ToMemory))
-                        {
-                            var msg = "Audio file for '" + PlayingSong.Artist + " - " + PlayingSong.Name + "' failed to decrypt, can't play it";
-                            MessageBox.Show(msg, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                            StopPlayback();
-                            return;
-                        }
-                    }
-                    if (!PrepMixerRB3())
-                    {
-                        MessageBox.Show("Error preparing audio mixer - can't play that song", AppName, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        MessageBox.Show(
+                            "Unable to position audio streams.",
+                            AppName,
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Exclamation);
+
                         StopPlayback();
                         return;
                     }
                 }
 
-                if (yarg.Checked)
-                {
-                    GetIntroOutroSilencePS();
-                }
-                else
-                {
-                    GetIntroOutroSilence();
-                }
+                PlaybackSeconds = startAt;
 
-                if (PlaybackSeconds == 0 && skipIntroOutroSilence.Checked && IntroSilence > -1)
-                {
-                    PlaybackSeconds = IntroSilence;
-                }
-
-                //start video playback if possible
-                if (yarg.Checked) // && displayBackgroundVideo)
+                if (yarg.Checked || ultraStarDeluxe.Checked)
                 {
                     StartVideoPlayback();
                 }
 
-                SetPlayLocation(PlaybackSeconds);
-                                
-                doFade = false; //disabled for now since virtually every song that will be played here starts with silence anyways
-                if (doFade) //enable fade-in
+                SyncVideoToAudio(true);
+
+                doFade = false;
+
+                if (doFade)
                 {
-                    Bass.BASS_ChannelSetAttribute(BassMixer, BASSAttribute.BASS_ATTRIB_VOL, 0);
-                    Bass.BASS_ChannelSlideAttribute(BassMixer, BASSAttribute.BASS_ATTRIB_VOL, masterVol, (int)(FadeLength));
+                    Bass.BASS_ChannelSetAttribute(
+                        BassMixer, BASSAttribute.BASS_ATTRIB_VOL, 0);
+
+                    Bass.BASS_ChannelSlideAttribute(
+                        BassMixer, BASSAttribute.BASS_ATTRIB_VOL,
+                        masterVol, (int)FadeLength);
                 }
-                else //no fade-in
+                else
                 {
-                    Bass.BASS_ChannelSetAttribute(BassMixer, BASSAttribute.BASS_ATTRIB_VOL, masterVol);
+                    Bass.BASS_ChannelSetAttribute(
+                        BassMixer, BASSAttribute.BASS_ATTRIB_VOL,
+                        masterVol);
                 }
 
-                //start mix playback
                 if (!Bass.BASS_ChannelPlay(BassMixer, false))
                 {
-                    MessageBox.Show("Error starting BASS playback:\n" + Bass.BASS_ErrorGetCode(), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(
+                        "Error starting BASS playback:\n" +
+                        Bass.BASS_ErrorGetCode(),
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+
+                    StopPlayback();
                     return;
                 }
+
+                if (preparedPlaybackTimer.IsRunning)
+                {
+                    preparedPlaybackTimer.Stop();
+
+                    Debug.WriteLine(
+                        "[PLAYBACK] BASS playback started in " +
+                        preparedPlaybackTimer.ElapsedMilliseconds + " ms");
+                }
+
+                playbackQueue.Started(PlayingSong);
+
+                Debug.WriteLine(
+                    "[QUEUE] Playing: " +
+                    PlayingSong.Artist + " - " + PlayingSong.Name);
+
+                preloadEnabled = true;
+
+                RefreshUpcomingSong();
             }
-                        
-            PrepareForDrawing();
+
+            if (!drawingPrepared)
+            {
+                PrepareForDrawing();
+            }
+
             UpdatePlaybackStuff();
             UpdateStats();
-            LargeAlbumArt = File.Exists(CurrentSongArtBlurred) ? Tools.NemoLoadImage(CurrentSongArtBlurred) : null;
+            if (CurrentPreparedSong?.SynchronizedVisual == null)
+            {
+                StartMissingAlbumArtLookup();
+            }
+
+            if (!drawingPrepared)
+            {
+                LargeAlbumArt = File.Exists(CurrentSongArtBlurred)
+                    ? Tools.NemoLoadImage(CurrentSongArtBlurred)
+                    : null;
+            }
+
             if (displayAlbumArt && LargeAlbumArt != null)
             {
-                Color bgColor = Color.AliceBlue;
-                using (var bmp = (Bitmap)Image.FromFile(CurrentSongArtBlurred))
+                var bgColor = Color.AliceBlue;
+
+                if (LargeAlbumArt is Bitmap bmp)
                 {
-                    bgColor = Tools.GetMoodBackgroundFromBlurred(bmp, Color.AliceBlue, 28);
-                    _cachedMoodColor = bgColor;
+                    bgColor = Tools.GetMoodBackgroundFromBlurred(
+                        bmp, Color.AliceBlue, 28);
                 }
+
+                _cachedMoodColor = bgColor;
 
                 if (secondScreen != null)
                 {
@@ -15329,7 +22349,10 @@ namespace cPlayer
             }
             else
             {
-                var image = doRockBandKaraoke && doStaticBackground ? stageBackground : null;
+                var image = doRockBandKaraoke && doStaticBackground
+                    ? stageBackground
+                    : null;
+
                 if (secondScreen != null)
                 {
                     secondScreen.ChangeVisualsImage(image);
@@ -15341,6 +22364,7 @@ namespace cPlayer
             }
 
             var updatedFavorite = false;
+
             foreach (var favorite in favoritesList)
             {
                 if (favorite.SongPath.Equals(PlayingSong.Location))
@@ -15350,19 +22374,29 @@ namespace cPlayer
                     break;
                 }
             }
+
             if (!updatedFavorite)
             {
-                var newFavorite = new FavoriteSong() { SongPath = PlayingSong.Location, PlayTimes = 1 };
+                var newFavorite = new FavoriteSong
+                {
+                    SongPath = PlayingSong.Location,
+                    PlayTimes = 1
+                };
+
                 favoritesList.Add(newFavorite);
             }
-            var sw = new StreamWriter(Application.StartupPath + "\\bin\\favorites", false);
-            sw.WriteLine("FavoritesCount=" + favoritesList.Count());
-            foreach (var favorite in favoritesList)
+
+            using (var sw = new StreamWriter(
+                Application.StartupPath + "\\bin\\favorites", false))
             {
-                sw.WriteLine("SongPath=" + favorite.SongPath);
-                sw.WriteLine("PlayCount=" + favorite.PlayTimes);
+                sw.WriteLine("FavoritesCount=" + favoritesList.Count());
+
+                foreach (var favorite in favoritesList)
+                {
+                    sw.WriteLine("SongPath=" + favorite.SongPath);
+                    sw.WriteLine("PlayCount=" + favorite.PlayTimes);
+                }
             }
-            sw.Dispose();
 
             if (doModernKaraokeMode && doSolidColorBackground)
             {
@@ -15371,13 +22405,967 @@ namespace cPlayer
 
             try
             {
-                _beatMarkers = BuildBeatMarkers_UseGetRealtime(MIDITools.LengthLong, MIDITools.TicksPerQuarter, MIDITools.TimeSignatures);
+                _beatMarkers = BuildBeatMarkers_UseGetRealtime(
+                    MIDITools.LengthLong,
+                    MIDITools.TicksPerQuarter,
+                    MIDITools.TimeSignatures);
             }
             catch { }
+
+            if (doRockBandChart && CurrentPreparedSong?.SynchronizedVisual == null)
+            {
+                var chartTimer = Stopwatch.StartNew();
+
+                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
+
+                Debug.WriteLine(
+                    "[PLAYBACK] Highway cache: " +
+                    chartTimer.ElapsedMilliseconds + " ms");
+            }
         }
+
+        private double GetAudioSourcePosition(bool audible)
+        {
+            double position = -1.0;
+
+            foreach (var stream in BassStreams)
+            {
+                long bytes = audible
+                    ? BassMix.BASS_Mixer_ChannelGetPosition(stream)
+                    : Bass.BASS_ChannelGetPosition(stream);
+
+                if (bytes < 0)
+                    continue;
+
+                double seconds = Bass.BASS_ChannelBytes2Seconds(
+                    stream, bytes);
+
+                if (seconds >= 0)
+                    position = Math.Max(position, seconds);
+            }
+
+            return position;
+        }
+        private static bool TryPrepareFortniteAudio(
+    PreparedSong result,
+    string folder,
+    CancellationToken token,
+    bool includePlaybackAssets)
+        {
+            var song = result.Metadata;
+
+            var audioFiles = Directory.GetFiles(folder, "*.m4a")
+                .Where(file => !Path.GetFileName(file).Equals(
+                    "preview.m4a", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            if (audioFiles.Length == 0)
+                return false; // Use normal loose audio preparation.
+
+            // Prefer the M4A matching the song's internal shortname.
+            var audio = audioFiles.FirstOrDefault(file =>
+                Path.GetFileNameWithoutExtension(file).Equals(
+                    song.ShortName, StringComparison.OrdinalIgnoreCase))
+                ?? audioFiles[0];
+
+            token.ThrowIfCancellationRequested();
+
+            var output = Path.Combine(
+                result.Workspace, "audio.fogg");
+
+            var timer = Stopwatch.StartNew();
+
+            // Lossless container conversion, not audio re-encoding.
+            FortniteOpusRemuxer.Convert(audio, output);
+
+            Debug.WriteLine(
+                "[FNF] Audio remux: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            int stream = BassOpus.BASS_OPUS_StreamCreateFile(
+                output, 0L, 0L,
+                BASSFlag.BASS_STREAM_DECODE |
+                BASSFlag.BASS_SAMPLE_FLOAT);
+
+            if (stream == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to open Fortnite Opus audio: " +
+                    Bass.BASS_ErrorGetCode());
+            }
+
+            try
+            {
+                var info = Bass.BASS_ChannelGetInfo(stream);
+
+                if (info.chans != 10)
+                {
+                    throw new InvalidDataException(
+                        "Unexpected Fortnite channel count: " +
+                        info.chans);
+                }
+
+                // Preserve the existing Fortnite channel arrangement.
+                song.ChannelsDrums = 2;
+                song.ChannelsDrumsStart = 0;
+
+                song.ChannelsBass = 2;
+                song.ChannelsBassStart = 2;
+
+                song.ChannelsGuitar = 2;
+                song.ChannelsGuitarStart = 4;
+
+                song.ChannelsVocals = 2;
+                song.ChannelsVocalsStart = 6;
+
+                song.ChannelsKeys = 0;
+                song.ChannelsCrowd = 0;
+                song.ChannelsTotal = 10;
+
+                // Default attenuation and stereo panning.
+                song.AttenuationValues = string.Join(
+                    " ", Enumerable.Repeat("0", 10));
+
+                song.PanningValues = string.Join(
+                    " ", Enumerable.Repeat("-1 1", 5));
+
+                long bytes = Bass.BASS_ChannelGetLength(stream);
+
+                if (bytes > 0)
+                {
+                    song.Length = checked((int)Math.Round(
+                        Bass.BASS_ChannelBytes2Seconds(
+                            stream, bytes) * 1000.0));
+                }
+
+                result.AudioFolder = result.Workspace;
+                result.AudioFiles = new[] { output };
+
+                if (includePlaybackAssets)
+                {
+                    result.AddPreparedStream(output, stream);
+
+                    // PreparedSong now owns the decoder.
+                    stream = 0;
+                }
+            }
+            finally
+            {
+                if (stream != 0)
+                {
+                    Bass.BASS_StreamFree(stream);
+                }
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            return true;
+        }
+
+        private static string GetPreparedSongINI(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            var input = Path.GetFullPath(result.Location);
+
+            var extension = Path.GetExtension(input)
+                .ToLowerInvariant();
+
+            if (extension == ".ini" || extension == ".fnf")
+                return input;
+
+            string sng = input;
+
+            if (extension == ".yargsong")
+            {
+                sng = Path.Combine(
+                    result.Workspace, "decoded.sng");
+
+                using (var source = File.OpenRead(input))
+                using (var decoded = TryLoad(source))
+                {
+                    if (decoded == null)
+                    {
+                        throw new InvalidDataException(
+                            "Invalid YARGSONG package.");
+                    }
+
+                    using (var output = File.Create(sng))
+                    {
+                        var buffer = new byte[65536];
+
+                        int count;
+
+                        while ((count = decoded.Read(
+                            buffer, 0, buffer.Length)) > 0)
+                        {
+                            token.ThrowIfCancellationRequested();
+
+                            output.Write(buffer, 0, count);
+                        }
+
+                        if (output.Length != decoded.Length ||
+                            output.Length < 6)
+                        {
+                            throw new InvalidDataException(
+                                "Incomplete YARGSONG data.");
+                        }
+
+                        byte[] signature =
+                            Encoding.ASCII.GetBytes("SNGPKG");
+
+                        output.Position = 0;
+
+                        output.Write(signature, 0, signature.Length);
+                    }
+                }
+            }
+            else if (extension != ".sng")
+            {
+                throw new NotSupportedException(
+                    "Unsupported song package: " + extension);
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            var extracted = Path.Combine(
+                result.Workspace, "song");
+
+            var tools = new NemoTools();
+
+            if (!tools.ExtractSNG(sng, extracted, token, false))
+            {
+                throw new InvalidDataException(
+                    "Unable to extract song package.");
+            }
+
+            if (extension == ".yargsong")
+            {
+                File.Delete(sng);
+            }
+
+            return Path.Combine(extracted, "song.ini");
+        }
+
+        private static string FindYargVideo(
+    string folder, string ini = null)
+        {
+            if (File.Exists(ini))
+            {
+                foreach (var line in File.ReadLines(ini))
+                {
+                    int index = line.IndexOf('=');
+
+                    if (index < 0)
+                        continue;
+
+                    var key = line.Substring(0, index).Trim();
+
+                    if (!key.Equals("video",
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var filename = line.Substring(index + 1)
+                        .Trim().Trim('"');
+
+                    if (!string.IsNullOrWhiteSpace(filename))
+                    {
+                        var video = Path.Combine(folder, filename);
+
+                        if (File.Exists(video))
+                            return video;
+                    }
+                }
+            }
+
+            return Directory.EnumerateFiles(folder)
+                .FirstOrDefault(file =>
+                {
+                    var extension = Path.GetExtension(file)
+                        .ToLowerInvariant();
+
+                    return extension == ".avi" ||
+                           extension == ".mp4" ||
+                           extension == ".webm";
+                }) ?? "";
+        }
+
+        private static void PrepareYargArtwork(
+    PreparedSong result,
+    string source,
+    bool xboxTexture,
+    CancellationToken token)
+        {
+            if (!File.Exists(source))
+                return;
+
+            try
+            {
+                var tools = new NemoTools();
+
+                var cover = Path.Combine(
+                    result.Workspace,
+                    xboxTexture
+                        ? "cover.png"
+                        : "cover" + Path.GetExtension(source));
+
+                if (xboxTexture)
+                {
+                    var texture = Path.Combine(
+                        result.Workspace,
+                        Path.GetFileName(source));
+
+                    File.Copy(source, texture, true);
+
+                    if (!tools.ConvertRBImage(
+                        texture, cover, "png", false))
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    File.Copy(source, cover, true);
+                }
+
+                if (!File.Exists(cover))
+                    return;
+
+                result.AlbumArtPath = cover;
+
+                token.ThrowIfCancellationRequested();
+
+                var blurred = Path.Combine(
+                    result.Workspace, "cover_blurred.png");
+
+                tools.CreateBlurredArt(cover, blurred);
+
+                if (File.Exists(blurred))
+                {
+                    result.BlurredArtPath = blurred;
+                }
+            }
+            catch (Exception ex)
+                when (!(ex is OperationCanceledException))
+            {
+                Debug.WriteLine(
+                    "[YARG] Artwork preparation failed: " + ex);
+            }
+        }
+
+        private static void PrepareIniAssets(
+    PreparedSong result,
+    CancellationToken token,
+    bool includePlaybackAssets)
+        {
+            var timer = Stopwatch.StartNew();
+
+            var ini = GetPreparedSongINI(result, token);
+
+            var parser = new DTAParser();
+
+            if (!parser.ReadINIFile(ini) ||
+                parser.Songs == null ||
+                parser.Songs.Count == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to read song.ini.");
+            }
+
+            result.Metadata = parser.Songs[0];
+            result.MetadataPath = ini;
+
+            var song = result.Metadata;
+            var folder = Path.GetDirectoryName(ini);
+            bool isFortnite = Path.GetExtension(ini).Equals(
+            ".fnf", StringComparison.OrdinalIgnoreCase);
+
+            var logTag = isFortnite ? "[FNF]" : "[YARG]";
+            bool isSoundSystem = !isFortnite && IsSoundSystemSong(ini);
+
+            Debug.WriteLine(
+                "[YARG] Package and metadata: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // MIDI conversion
+            timer.Restart();
+
+            var chart = Path.Combine(folder, "notes.chart");
+            var midi = Path.Combine(folder, "notes.mid");
+            if (isFortnite &&
+                !File.Exists(midi) &&
+                !string.IsNullOrWhiteSpace(song.ShortName) &&
+                song.ShortName.IndexOfAny(
+                    Path.GetInvalidFileNameChars()) < 0)
+                        {
+                            midi = Path.Combine(
+                                folder, song.ShortName + ".mid");
+                        }
+
+            var outputMidi = Path.Combine(
+                result.Workspace, "notes.mid");
+
+            if (File.Exists(chart))
+            {
+                var converted = ChartToRockBandMidi
+                    .ConvertChartToMidi(chart, isSoundSystem);
+
+                NAudio.Midi.MidiFile.Export(outputMidi, converted);
+            }
+            else if (File.Exists(midi))
+            {
+                File.Copy(midi, outputMidi, true);
+            }
+            else
+            {
+                throw new FileNotFoundException(
+                    "No notes.chart or notes.mid found.");
+            }
+
+            result.MidiPath = outputMidi;
+
+            Debug.WriteLine(
+                "[YARG] MIDI preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            // Audio
+            timer.Restart();
+
+            if (!isFortnite ||
+    !TryPrepareFortniteAudio(
+        result, folder, token, includePlaybackAssets))
+            {
+                string[] audioFiles = Array.Empty<string>();
+
+                // Preserve the existing mixer's format preference.
+                foreach (var extension in new[]
+                {
+        "*.opus", "*.mp3", "*.wav", "*.ogg"
+    })
+                {
+                    audioFiles = Directory.GetFiles(folder, extension)
+                        .Where(file => !Path.GetFileNameWithoutExtension(file)
+                            .Equals("preview",
+                                StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+
+                    if (audioFiles.Length > 0)
+                        break;
+                }
+
+                if (audioFiles.Length == 0)
+                {
+                    throw new InvalidDataException(
+                        "No supported audio files found.");
+                }
+
+                if (includePlaybackAssets || song.Length <= 0)
+                {
+                    var validFiles = new List<string>();
+
+                    long maxLength = 0;
+
+                    foreach (var audio in audioFiles)
+                    {
+                        token.ThrowIfCancellationRequested();
+
+                        int stream;
+
+                        if (Path.GetExtension(audio).Equals(
+                            ".opus", StringComparison.OrdinalIgnoreCase))
+                        {
+                            stream = BassOpus.BASS_OPUS_StreamCreateFile(
+                                audio, 0L, 0L,
+                                BASSFlag.BASS_STREAM_DECODE |
+                                BASSFlag.BASS_SAMPLE_FLOAT);
+                        }
+                        else
+                        {
+                            stream = Bass.BASS_StreamCreateFile(
+                                audio, 0L, 0L,
+                                BASSFlag.BASS_STREAM_DECODE |
+                                BASSFlag.BASS_SAMPLE_FLOAT);
+                        }
+
+                        if (stream == 0)
+                        {
+                            Debug.WriteLine(
+                                "[YARG] Invalid audio: " + audio);
+
+                            continue;
+                        }
+
+                        try
+                        {
+                            var bytes = Bass.BASS_ChannelGetLength(stream);
+
+                            if (bytes > 0)
+                            {
+                                var length = Bass.BASS_ChannelBytes2Seconds(
+                                    stream, bytes) * 1000.0;
+
+                                maxLength = Math.Max(
+                                    maxLength, (long)Math.Round(length));
+                            }
+
+                            validFiles.Add(audio);
+
+                            if (includePlaybackAssets)
+                            {
+                                result.AddPreparedStream(audio, stream);
+
+                                // Ownership transferred to PreparedSong.
+                                stream = 0;
+                            }
+                        }
+                        finally
+                        {
+                            if (stream != 0)
+                            {
+                                Bass.BASS_StreamFree(stream);
+                            }
+                        }
+                    }
+
+                    if (validFiles.Count == 0)
+                    {
+                        throw new InvalidDataException(
+                            "Unable to open song audio.");
+                    }
+
+                    audioFiles = validFiles.ToArray();
+
+                    if (song.Length <= 0 && maxLength > 0)
+                    {
+                        song.Length = checked((int)maxLength);
+                    }
+                }
+
+                result.AudioFolder = folder;
+                result.AudioFiles = audioFiles;
+            }
+            Debug.WriteLine(
+                "[YARG] Audio preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            if (!includePlaybackAssets)
+                return;
+
+            // Artwork
+            timer.Restart();
+
+            var cover = Path.Combine(folder, "album.png");
+
+            if (!File.Exists(cover))
+            {
+                cover = Path.Combine(folder, "album.jpg");
+            }
+
+            PrepareYargArtwork(result, cover, false, token);
+
+            Debug.WriteLine(
+                "[YARG] Artwork preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            result.VideoPath = FindYargVideo(folder, ini);
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private static void PrepareFortnite(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            PrepareIniAssets(result, token, true);
+        }
+
+        private void ApplyPreparedFortnite(
+            PreparedSong prepared)
+        {
+            // Reuse the existing INI song activation.
+            ApplyPreparedIniSong(prepared);
+
+            var song = prepared.Metadata;
+            var entry = prepared.Entry;
+
+            if (song.Length > 0)
+            {
+                entry.Length = song.Length;
+            }
+
+            // Combined ten-channel Fortnite audio.
+            var audio = prepared.AudioFiles.FirstOrDefault();
+
+            if (string.Equals(
+                Path.GetExtension(audio),
+                ".fogg",
+                StringComparison.OrdinalIgnoreCase))
+            {
+                CurrentSongAudioPath = audio;
+
+                // Refresh entries loaded from older playlists.
+                entry.ChannelsDrums = song.ChannelsDrums;
+                entry.ChannelsDrumsStart = song.ChannelsDrumsStart;
+
+                entry.ChannelsBass = song.ChannelsBass;
+                entry.ChannelsBassStart = song.ChannelsBassStart;
+
+                entry.ChannelsGuitar = song.ChannelsGuitar;
+                entry.ChannelsGuitarStart = song.ChannelsGuitarStart;
+
+                entry.ChannelsVocals = song.ChannelsVocals;
+                entry.ChannelsVocalsStart = song.ChannelsVocalsStart;
+
+                entry.ChannelsKeys = song.ChannelsKeys;
+                entry.ChannelsCrowd = song.ChannelsCrowd;
+
+                entry.ChannelsTotal = song.ChannelsTotal;
+                entry.ChannelsBacking = song.ChannelsBacking();
+
+                entry.AttenuationValues = song.AttenuationValues;
+                entry.PanningValues = song.PanningValues;
+            }
+
+            Debug.WriteLine(
+                "[FNF] Activated " +
+                song.Artist + " - " + song.Name);
+        }
+
+        private static void PrepareYargDTAAssets(
+            PreparedSong result,
+            SongData song,
+            CancellationToken token,
+            bool includePlaybackAssets)
+        {
+            var timer = Stopwatch.StartNew();
+
+            result.Metadata = song;
+            result.MetadataPath = result.Location;
+
+            if (string.IsNullOrEmpty(song.Artist) &&
+                string.Equals(song.Source, "beatles",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                song.Artist = "The Beatles";
+            }
+
+            var name = song.InternalName;
+
+            if (string.IsNullOrWhiteSpace(name) ||
+                name == "." ||
+                name == ".." ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                throw new InvalidDataException(
+                    "Invalid internal song name.");
+            }
+
+            var folder = Path.Combine(
+                Path.GetDirectoryName(result.Location), name);
+
+            var basePath = Path.Combine(folder, name);
+
+            var mogg = basePath + ".mogg";
+            var yargMogg = basePath + ".yarg_mogg";
+
+            var audio = new nTools();
+
+            bool success;
+            byte[] decryptedAudio;
+
+            token.ThrowIfCancellationRequested();
+
+            if (File.Exists(yargMogg))
+            {
+                success = audio.DecY(
+                    yargMogg, DecryptMode.ToMemory);
+
+                decryptedAudio = audio.PlayingSongOggData;
+            }
+            else if (File.Exists(mogg))
+            {
+                success = audio.DecM(
+                    File.ReadAllBytes(mogg),
+                    false, true,
+                    DecryptMode.ToMemory);
+
+                decryptedAudio = audio.NextSongOggData;
+            }
+            else
+            {
+                throw new FileNotFoundException(
+                    "No MOGG audio found.");
+            }
+
+            if (!success ||
+                decryptedAudio == null ||
+                decryptedAudio.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "Unable to decrypt song audio.");
+            }
+
+            result.AudioData = decryptedAudio;
+
+            audio.NextSongOggData = null;
+            audio.PlayingSongOggData = null;
+
+            if (song.Length <= 0)
+            {
+                song.Length = checked((int)
+                    GetRockBandAudioLength(result.AudioData));
+            }
+
+            // Ensure playback uses the combined MOGG audio,
+            // not unrelated loose stems in the source folder.
+            result.AudioFolder = result.Workspace;
+
+            Debug.WriteLine(
+                "[YARG DTA] Audio preparation: " +
+                timer.ElapsedMilliseconds + " ms");
+
+            token.ThrowIfCancellationRequested();
+
+            var sourceMidi = basePath + ".mid";
+
+            if (File.Exists(sourceMidi))
+            {
+                var midi = Path.Combine(
+                    result.Workspace, "notes.mid");
+
+                File.Copy(sourceMidi, midi, true);
+
+                result.MidiPath = midi;
+            }
+
+            if (!includePlaybackAssets)
+                return;
+
+            var artwork = Path.Combine(
+                folder, "gen", name + "_keep.png_xbox");
+
+            PrepareYargArtwork(result, artwork, true, token);
+
+            result.VideoPath = FindYargVideo(folder);
+
+            token.ThrowIfCancellationRequested();
+        }
+
+        private static void PrepareYarg(
+    PreparedSong result,
+    CancellationToken token)
+        {
+            if (!Path.GetExtension(result.Location).Equals(
+                ".dta", StringComparison.OrdinalIgnoreCase))
+            {
+                PrepareIniAssets(result, token, true);
+                return;
+            }
+
+            var parser = new DTAParser();
+
+            if (!parser.ReadDTA(
+                File.ReadAllBytes(result.Location)) ||
+                parser.Songs == null ||
+                result.DTAIndex < 0 ||
+                result.DTAIndex >= parser.Songs.Count)
+            {
+                throw new InvalidDataException(
+                    "Unable to read DTA metadata.");
+            }
+
+            PrepareYargDTAAssets(
+                result,
+                parser.Songs[result.DTAIndex],
+                token,
+                true);
+        }
+
+        private void AddScannedIniOrDtaSong(
+    PreparedSong scan,
+    bool message)
+        {
+            var song = scan.Metadata;
+
+            Song newSong;
+
+            var previousSongData = ActiveSongData;
+
+            try
+            {
+                if (!ValidateNewSong(
+                    song, scan.DTAIndex, scan.Location,
+                    true, message, out newSong))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                ActiveSongData = previousSongData;
+            }
+
+            newSong.isSoundSystem =
+                Path.GetExtension(scan.MetadataPath).Equals(
+                    ".ini", StringComparison.OrdinalIgnoreCase) &&
+                IsSoundSystemSong(scan.MetadataPath);
+
+            newSong.BPM = 120;
+
+            if (File.Exists(scan.MidiPath))
+            {
+                var midi = new MIDIStuff();
+
+                midi.Initialize(false);
+
+                if (midi.ReadMIDIFile(
+                    scan.MidiPath,
+                    song.HOPOThreshold,
+                    false,
+                    newSong.isSoundSystem))
+                {
+                    newSong.BPM = midi.MIDIInfo.AverageBPM;
+                }
+            }
+
+            if (CancelWorkers)
+                return;
+
+            Playlist.Add(newSong);
+
+            if (isScanning)
+            {
+                ShowUpdate("Added '" + newSong.Artist +
+                    " - " + newSong.Name + "'");
+            }
+        }
+
+        private void ScanIniOrDtaSong(
+    string input, bool message = false)
+        {
+            if (!File.Exists(input))
+                return;
+
+            try
+            {
+                if (Path.GetExtension(input).Equals(
+                    ".dta", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parser = new DTAParser();
+
+                    if (!parser.ReadDTA(File.ReadAllBytes(input)) ||
+                        parser.Songs == null)
+                    {
+                        throw new InvalidDataException(
+                            "Unable to read DTA file.");
+                    }
+
+                    for (int i = 0; i < parser.Songs.Count; i++)
+                    {
+                        if (CancelWorkers)
+                            return;
+
+                        try
+                        {
+                            using (var scan = new PreparedSong(
+                                new Song
+                                {
+                                    Location = input,
+                                    DTAIndex = i
+                                }))
+                            {
+                                Directory.CreateDirectory(scan.Workspace);
+
+                                PrepareYargDTAAssets(
+                                    scan, parser.Songs[i],
+                                    CancellationToken.None, false);
+
+                                AddScannedIniOrDtaSong(scan, message);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine(
+                                "[YARG DTA] Song scanning failed: " + ex);
+
+                            if (message)
+                            {
+                                MessageBox.Show(ex.Message, AppName);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    using (var scan = new PreparedSong(
+                        new Song { Location = input }))
+                    {
+                        Directory.CreateDirectory(scan.Workspace);
+
+                        PrepareIniAssets(
+                            scan, CancellationToken.None, false);
+
+                        AddScannedIniOrDtaSong(scan, message);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[YARG] Scanning failed: " + ex);
+
+                if (message)
+                {
+                    MessageBox.Show(
+                        ex.Message, AppName,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+            }
+        }
+
 
         private void SetVideoPlayerPath(string ini)
         {
+            if (CurrentPreparedSong != null &&
+                PlayingSong != null &&
+                CurrentPreparedSong.Matches(PlayingSong) &&
+                File.Exists(CurrentPreparedSong.VideoPath))
+            {
+                CHVideoPath = CurrentPreparedSong.VideoPath;
+
+                SetVideoMediaSafely(CHVideoPath);
+
+                return;
+            }
+
+            if (yarg.Checked &&
+                CurrentPreparedSong != null &&
+                PlayingSong != null &&
+                CurrentPreparedSong.Matches(PlayingSong))
+            {
+                CHVideoPath = "";
+
+                ClearVideoMediaSafely();
+
+                if (doRockBandChart)
+                {
+                    ChangeRBStyleBackground();
+                }
+
+                return;
+            }
+
+            CHVideoPath = "";
             string videoPath = "";
 
             if (string.IsNullOrEmpty(ini) || !File.Exists(ini))
@@ -15444,15 +23432,13 @@ namespace cPlayer
 
                     for (int i = 0; i < backgrounds.Length; i++)
                     {
-                        string fileName = Path.GetFileName(backgrounds[i]).ToLowerInvariant();
+                        string ext = Path.GetExtension(backgrounds[i]).ToLowerInvariant();
 
-                        switch (fileName)
+                        switch (ext)
                         {
-                            case "background.avi":
-                            case "video.mp4":
-                            case "video.webm":
-                            case "bg.mp4":
-                            case "bg.webm":
+                            case ".avi":
+                            case ".mp4":
+                            case ".webm":
                                 videoPath = backgrounds[i];
                                 break;
                         }
@@ -15467,10 +23453,10 @@ namespace cPlayer
                 }
             }
 
-            CHVideoPath = videoPath;
+            CHVideoPath = File.Exists(videoPath) ? videoPath : "";
 
             // Existing fallback behavior
-            if (yarg.Checked && string.IsNullOrEmpty(CHVideoPath) && doRockBandChart)
+            if ((yarg.Checked || ultraStarDeluxe.Checked) && string.IsNullOrEmpty(CHVideoPath) && doRockBandChart)
             {
                 ClearVideoMediaSafely();
                 ChangeRBStyleBackground();
@@ -15487,41 +23473,67 @@ namespace cPlayer
             SetVideoMediaSafely(videoPath);
         }
 
+        private void PlayLoadedVideo(long videoTime)
+        {
+            if (_currentVlcMedia == null)
+                return;
+
+            if (!_mediaPlayer.IsPlaying)
+            {
+                if (!_mediaPlayer.Play())
+                    return;
+            }
+
+            if (_mediaPlayer.IsSeekable)
+            {
+                long position = Math.Max(0, videoTime);
+                long duration = _mediaPlayer.Length;
+
+                if (duration > 0)
+                    position %= duration;
+
+                _mediaPlayer.Time = position;
+            }
+        }
+
         private void SetVideoMediaSafely(string videoPath)
         {
             if (_libVLC == null || _mediaPlayer == null)
                 return;
 
-            lock (_vlcMediaLock)
+            if (string.IsNullOrEmpty(videoPath))
+                return;
+
+            QueueVlcOperation(() =>
             {
-                Media newMedia = null;
-                Media oldMedia = null;
+                ReplaceVideoMedia(
+                    videoPath,
+                    VideoPathType.FromPath);
+            });
+        }        
 
-                try
-                {
-                    newMedia = new Media(_libVLC, videoPath, FromType.FromPath);
+        private void PauseVideoPlayback()
+        {
+            if (_mediaPlayer == null)
+                return;
 
-                    if (newMedia == null)
-                        return;
+            QueueVlcOperation(() =>
+            {
+                if (_mediaPlayer.State == VLCState.Playing)
+                    _mediaPlayer.SetPause(true);
+            });
+        }
 
-                    oldMedia = _currentVlcMedia;
+        private void ResumeVideoPlayback()
+        {
+            if (_mediaPlayer == null)
+                return;
 
-                    // Keep the new media alive in a field.
-                    _currentVlcMedia = newMedia;
-
-                    // Replace directly instead of clearing to null first.
-                    _mediaPlayer.Media = _currentVlcMedia;
-
-                    // Dispose old media only after replacement succeeds.
-                    oldMedia?.Dispose();
-                }
-                catch
-                {
-                    // If assignment failed, don't leave a dangling new media object.
-                    if (!ReferenceEquals(newMedia, _currentVlcMedia))
-                        newMedia?.Dispose();
-                }
-            }
+            QueueVlcOperation(() =>
+            {
+                if (_mediaPlayer.State == VLCState.Paused)
+                    _mediaPlayer.SetPause(false);
+            });
         }
 
         private void ClearVideoMediaSafely()
@@ -15529,87 +23541,78 @@ namespace cPlayer
             if (_mediaPlayer == null)
                 return;
 
-            lock (_vlcMediaLock)
-            {
-                try
-                {
-                    Media oldMedia = _currentVlcMedia;
-                    _currentVlcMedia = null;
-                    _mediaPlayer.Media = null;
+            QueueVlcOperation(ReleaseVideoMedia);
+        }       
 
-                    oldMedia?.Dispose();
-                }
-                catch
-                { }
-            }
-        }        
+        private void ReleaseVideoMedia()
+        {
+            _mediaPlayer.Stop();
+
+            var oldMedia = _currentVlcMedia;
+
+            _mediaPlayer.Media = null;
+
+            _currentVlcMedia = null;
+            _currentVideoPath = null;
+
+            oldMedia?.Dispose();
+        }
 
         private void StartVideoPlayback()
         {
-            if (doFocusMode) return;
-            if (PlayingSong == null) return;
-            if (_mediaPlayer.Media == null)
-            {
-                SetVideoPlayerPath(string.IsNullOrEmpty(sngPath) ? PlayingSong.Location : Application.StartupPath + "\\temp\\song.ini");
-            }
-            if (_mediaPlayer.Media == null) return;
+            if (doFocusMode || PlayingSong == null)
+                return;
 
-            VideoIsPlaying = true;
+            if (_mediaPlayer == null)
+                return;
+
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)(() => StartVideoPlayback()));
+                return;
+            }
+
+            if (string.IsNullOrEmpty(CHVideoPath) ||
+                !File.Exists(CHVideoPath))
+            {
+                SetVideoPlayerPath(PlayingSong.Location);
+            }
+
+            if (string.IsNullOrEmpty(CHVideoPath) ||
+                !File.Exists(CHVideoPath))
+                return;
+
             ClearVisuals();
-            videoView.Visible = true;
-            videoView.BringToFront();
-            var width = secondScreen != null ? secondScreen.Width : (isFullScreen ? Width : picVisuals.Width);
-            var height = secondScreen != null ? secondScreen.Height : (isFullScreen ? Height : picVisuals.Height);
-            _mediaPlayer.AspectRatio = $"{width}:{height}";
-            _mediaPlayer.Scale = 0;
 
-            _mediaPlayer.Play();
-
-            if (_mediaPlayer.State == VLCState.Playing || _mediaPlayer.State == VLCState.Paused)
-            {
-                _mediaPlayer.Time = GetBASSTimeForVideo();
-            }
+            StartVideoPlayback(
+                CHVideoPath,
+                VideoPathType.FromPath,
+                GetBASSTimeForVideo());
         }
 
-        public void SetPlayLocation(double time, bool seeking = false)
+        public void SetPlayLocation(
+        double time, bool seeking = false)
         {
-            if (time < 0)
-            {
-                time = 0.0;
-            }
+            time = Math.Max(0.0, time);
 
-            if (time < 0)
+            try
             {
-                time = 0.0;
+                if (!TrySeekAllAudioStreams(time))
+                    return;
+
+                PlaybackSeconds = time;
+
+                SyncVideoToAudio(true);
             }
-            if ((_mediaPlayer.State == VLCState.Playing || _mediaPlayer.State == VLCState.Paused) && !seeking)
+            catch (Exception ex)
             {
-                _mediaPlayer.Time = GetBASSTimeForVideo();
-            }
-            if ((opusFiles.Any() || oggFiles.Any() || wavFiles.Any() || mp3Files.Any()) && BassStreams.Count() > 1)
-            {
-                foreach (var stream in BassStreams)
-                {
-                    try
-                    {
-                        BassMix.BASS_Mixer_ChannelSetPosition(stream, Bass.BASS_ChannelSeconds2Bytes(stream, time));
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show("Error setting play location: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                }
-            }
-            else
-            {
-                try
-                {
-                    BassMix.BASS_Mixer_ChannelSetPosition(BassStream, Bass.BASS_ChannelSeconds2Bytes(BassStream, time));
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Error setting play location: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
+                Debug.WriteLine("SetPlayLocation: " + ex);
+
+                MessageBox.Show(
+                    "Error setting play location: " + ex.Message,
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
             }
         }
 
@@ -15630,61 +23633,123 @@ namespace cPlayer
                     {
                         MessageBox.Show("Error pausing playback\n" + Bass.BASS_ErrorGetCode());
                     }
-                    if (_mediaPlayer.State == VLCState.Playing)
-                    {
-                        _mediaPlayer.Pause();
-                    }
-                    if (secondScreen != null && secondScreen._mediaPlayer.State == VLCState.Playing)
-                    {
-                        secondScreen._mediaPlayer.Pause();
-                    }
+                    PauseVideoPlayback();
+                    secondScreen?.PauseVideoPlayback();
                 }
                 else
                 {
+                    if (InvokeRequired)
+                    {
+                        Invoke(new MethodInvoker(EndPreloading));
+                    }
+                    else
+                    {
+                        EndPreloading();
+                    }
+
+                    CancelMissingAlbumArtLookup();
                     StopAllVideoPlayback();
                     StopBASS();
                     StopStageKits();
+                    ClearProGemSpriteCache();
                 }
             }
             catch
-            {
+            { }
+        }
 
+        private readonly object _vlcQueueLock = new object();
+        private Task _vlcQueue = Task.CompletedTask;
+
+        private void QueueVlcOperation(Action operation)
+        {
+            lock (_vlcQueueLock)
+            {
+                _vlcQueue = _vlcQueue.ContinueWith(
+                    previous =>
+                    {
+                        try
+                        {
+                            operation();
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine(
+                                "LibVLC: " + ex.ToString());
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
+            }
+        }
+
+        private void ReplaceVideoMedia(
+        string videoPath,
+        VideoPathType pathType)
+        {
+            var from = pathType == VideoPathType.FromPath
+                ? FromType.FromPath
+                : FromType.FromLocation;
+
+            Media newMedia = null;
+
+            try
+            {
+                newMedia = new Media(
+                    _libVLC,
+                    videoPath,
+                    from,
+                    "input-repeat=1000");
+
+                var oldMedia = _currentVlcMedia;
+
+                _mediaPlayer.Stop();
+                _mediaPlayer.Media = newMedia;
+
+                _currentVlcMedia = newMedia;
+                _currentVideoPath = videoPath;
+                _currentVideoType = pathType;
+
+                newMedia = null;
+
+                oldMedia?.Dispose();
+            }
+            finally
+            {
+                newMedia?.Dispose();
             }
         }
 
         private void StopVideoPlayback(bool stop = true)
         {
-            if (Interlocked.Exchange(ref _stopInProgress, 1) == 1)
+            if (_mediaPlayer == null)
                 return;
 
-            var mp = _mediaPlayer;
-            if (mp == null) { _stopInProgress = 0; return; }
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)(() => StopVideoPlayback(stop)));
+                return;
+            }
 
             ClearOverlayFrame();
             ChangeBackgroundImage(Resources.logo);
+
             videoView.Visible = false;
             VideoIsPlaying = false;
 
-            Task.Run(() =>
+            QueueVlcOperation(() =>
             {
-                try
+                if (stop)
                 {
-                    if (stop)
-                    {
-                        try { mp.Media = null; } catch { }
-                        try { mp.Stop(); } catch { }
-                    }
-                    else
-                    {
-                        try { mp.Pause(); } catch { }
-                    }
+                    ReleaseVideoMedia();
                 }
-                finally
+                else
                 {
-                    Interlocked.Exchange(ref _stopInProgress, 0);
+                    _mediaPlayer.SetPause(true);
                 }
             });
-        }
+        }        
 
         public void ChangeBackgroundImage(Image image)
         {
@@ -15710,18 +23775,40 @@ namespace cPlayer
 
         private void StopBASS()
         {
-            try
+            var mixer = BassMixer;
+
+            var streams = new HashSet<int>(BassStreams);
+
+            if (BassStream != 0)
             {
-                Bass.BASS_ChannelStop(BassMixer);
-                Bass.BASS_StreamFree(BassMixer);
-                Bass.BASS_StreamFree(BassStream);
-                foreach (var stream in BassStreams)
+                streams.Add(BassStream);
+            }
+
+            BassMixer = 0;
+            BassStream = 0;
+
+            BassStreams.Clear();
+            StemStreams.Clear();
+
+            if (mixer != 0)
+            {
+                Bass.BASS_ChannelStop(mixer);
+                Bass.BASS_StreamFree(mixer);
+            }
+
+            foreach (var stream in streams)
+            {
+                if (stream != 0 && stream != mixer)
                 {
                     Bass.BASS_StreamFree(stream);
                 }
             }
-            catch
-            { }
+
+            // Release pinned audio only after its decoder is freed.
+            if (playingAudioHandle.IsAllocated)
+            {
+                playingAudioHandle.Free();
+            }
         }
 
         private string GetMusicNotes()
@@ -15891,15 +23978,17 @@ namespace cPlayer
             else if (pS3.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetFileName(file) == "songs.dta").ToList());
-                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".pkg").ToList());
+                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".pkg" && GetPkgType(file) == PkgType.PS3).ToList());
             }
             else if (rb4PS4.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".songdta_ps4").ToList());
+                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".pkg" && GetPkgType(file) == PkgType.PS4).ToList());
             }
             else if (rockSmith.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".psarc").ToList());
+                SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".dat").ToList());
             }
             else if (wii.Checked)
             {
@@ -15916,6 +24005,24 @@ namespace cPlayer
             else if (powerGig.Checked)
             {
                 SongsToAdd.AddRange(files.Where(file => Path.GetExtension(file) == ".xml").ToList());
+            }
+            else if (rockRevolution.Checked)
+            {
+                SongsToAdd.AddRange(files.Where(RockRevolutionSong.IsSongFile));
+            }
+            else if (guitarPraise.Checked)
+            {
+                SongsToAdd.AddRange(files.Where(GuitarPraiseConverter.IsMainAudioFile));
+            }
+            else if (ultraStarDeluxe.Checked)
+            {
+                SongsToAdd.AddRange(files.Where(file =>
+                    Path.GetExtension(file).Equals(".txt", StringComparison.OrdinalIgnoreCase)
+                    && UltraStarConverter.IsUltraStarFile(file)));
+            }
+            else if (karaokeMP3G.Checked)
+            {
+                SongsToAdd.AddRange(GetKaraokeCandidates(files, false));
             }
         }
 
@@ -15936,7 +24043,7 @@ namespace cPlayer
             }
             else if (rockSmith.Checked)
             {
-                type = ".psarc";
+                type = ".dat | .psarc";
             }
             else if (fortNite.Checked)
             {
@@ -15950,9 +24057,25 @@ namespace cPlayer
             {
                 type = ".xml";
             }
+            else if (rockRevolution.Checked)
+            {
+                type = ".lua";
+            }
+            else if (guitarPraise.Checked)
+            {
+                type = ".dpo";
+            }
             else if (bandFuse.Checked)
             {
                 type = "LIVE";
+            }
+            else if (ultraStarDeluxe.Checked)
+            {
+                type = ".txt";
+            }
+            else if (karaokeMP3G.Checked)
+            {
+                type = ".cdg | .zip";
             }
             else
             {
@@ -16025,7 +24148,7 @@ namespace cPlayer
                     time += Playlist[ind].Length;
                 }
                 statusLabel.Text = "Songs: " + lstPlaylist.Items.Count;
-                if (openSideWindow.Checked && string.IsNullOrEmpty(activeM4AFile))
+                if (openSideWindow.Checked)
                 {
                     statusLabel.Text = statusLabel.Text + "   |   Playing Time: " + FormatDuration(time);
                 }
@@ -16062,7 +24185,7 @@ namespace cPlayer
 
         private void PlaylistContextMenu_Opening(object sender, CancelEventArgs e)
         {
-            PlaylistContextMenu.Enabled = !songExtractor.IsBusy && !songPreparer.IsBusy;
+            PlaylistContextMenu.Enabled = !songPreparer.IsBusy;
             if (GIFOverlay != null || lstPlaylist.Items.Count == 0)
             {
                 e.Cancel = true;
@@ -16081,7 +24204,7 @@ namespace cPlayer
             goToGenre.Visible = false;
             returnToPlaylist.Visible = Playlist.Count != StaticPlaylist.Count;
             sortPlaylistByArtist.Visible = lstPlaylist.Items.Count > 0;
-            sortPlaylistByDuration.Visible = lstPlaylist.Items.Count > 0 && !m4aFiles.Any();
+            sortPlaylistByDuration.Visible = lstPlaylist.Items.Count > 0;
             sortPlaylistBySong.Visible = lstPlaylist.Items.Count > 0;
             randomizePlaylist.Visible = lstPlaylist.Items.Count > 0;
             startInstaMix.Visible = lstPlaylist.Items.Count > 0;
@@ -16119,7 +24242,7 @@ namespace cPlayer
         {
             Playlist = StaticPlaylist;
             lblClearSearch_MouseClick(null, null);
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
             UpdateHighlights();
         }
 
@@ -16200,16 +24323,39 @@ namespace cPlayer
                 var yargsong = ofd.FileNames.Where(file => Path.GetExtension(file) == ".yargsong").ToList();
                 SongsToAdd.AddRange(yargsong);
             }
+            else if (fortNite.Checked)
+            {
+                SongsToAdd = ofd.FileNames.Where(file =>
+                    string.Equals(
+                        Path.GetExtension(file),
+                        ".fnf",
+                        StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
             else if (rockSmith.Checked)
             {
-                SongsToAdd = ofd.FileNames.Where(file => Path.GetExtension(file) == ".psarc").ToList();
+                SongsToAdd = ofd.FileNames.Where(file =>
+                    string.Equals(Path.GetExtension(file), ".psarc",
+                        StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(Path.GetExtension(file), ".dat",
+                        StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+            }
+            else if (karaokeMP3G.Checked)
+            {
+                SongsToAdd = GetKaraokeCandidates(ofd.FileNames, true).ToList();
             }
             else
             {
                 SongsToAdd = ofd.FileNames.Where(file => Path.GetFileName(file) == "songs.dta").ToList();
                 if (pS3.Checked)
                 {
-                    var pkg = ofd.FileNames.Where(file => Path.GetExtension(file) == ".pkg").ToList();
+                    var pkg = ofd.FileNames.Where(file => Path.GetExtension(file) == ".pkg" && GetPkgType(file) == PkgType.PS3).ToList();
+                    SongsToAdd.AddRange(pkg);
+                }
+                else if (rb4PS4.Checked)
+                {
+                    var pkg = ofd.FileNames.Where(file => Path.GetExtension(file) == ".pkg" && GetPkgType(file) == PkgType.PS4).ToList();
                     SongsToAdd.AddRange(pkg);
                 }
             }
@@ -16301,7 +24447,7 @@ namespace cPlayer
             lblFPS.Left = picVisuals.Width - lblFPS.Width;
             lblFPS.Top = 0;
             isResizing = false;            
-            UpdateActiveRenderingResolution();
+            UpdateActiveRenderingResolution();            
         }        
 
         private void PrepareToLoadPlaylist(string playlist = "")
@@ -16420,7 +24566,7 @@ namespace cPlayer
             e.Handled = true;
             if (ShowingNotFoundMessage) return;
             if (txtSearch.Text == strSearchPlaylist || Playlist.Count == 0) return;
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void GoToSearchTerm(string search, bool UserSearch)
@@ -16542,7 +24688,7 @@ namespace cPlayer
         private void SongMixer_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
         {
             EnableDisable(true);
-            ReloadPlaylist(Playlist, true, false, false);
+            ReloadPlaylist(Playlist, true, false);
             picShuffle.Tag = "noshuffle";
             toolTip1.SetToolTip(picShuffle, "Enable track shuffling");
             doSongPlayback();
@@ -16861,7 +25007,9 @@ namespace cPlayer
                 _fftData,
                 (int)BASSData.BASS_DATA_FFT4096);
 
-            if (doSpectrumColors)
+
+            //changes the whole background color
+            /*if (doSpectrumColors)
             {
                 using (SolidBrush bgBrush = new SolidBrush(GetBPMPulsingFFTBackgroundColor()))
                 {
@@ -16871,8 +25019,12 @@ namespace cPlayer
             else
             {
                 graphics.FillRectangle(_fftBgBrush, bounds);
-            }
+            }*/
 
+            //changes the color of the actual spectrum, I think this is neater
+            //use this below if doSpectrumColors is true
+            var _fftColorfulBrush = new SolidBrush(GetBPMPulsingFFTBackgroundColor());
+            
             float centerY = bounds.Top + bounds.Height / 2f;
             float maxAmplitude = bounds.Height * 0.43f;
 
@@ -17062,7 +25214,7 @@ namespace cPlayer
             graphics.CompositingQuality = CompositingQuality.HighSpeed;
             graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
 
-            graphics.FillPolygon(_fftFillBrush, _fftFillPoints);
+            graphics.FillPolygon(doSpectrumColors ? _fftColorfulBrush : _fftFillBrush, _fftFillPoints);
 
             graphics.DrawLines(_fftHighlightPen, _fftTopLine);
             graphics.DrawLines(_fftHighlightPen, _fftBottomLine);
@@ -17365,7 +25517,7 @@ namespace cPlayer
         {
             if (midiSelectorForm == null || midiSelectorForm.IsDisposed)
             {
-                midiSelectorForm = new MIDISelector(this);
+                midiSelectorForm = new MIDISelector(this, bandFuse.Checked || rockSmith.Checked);
             }
             midiSelectorForm.Show();
         }
@@ -17382,12 +25534,24 @@ namespace cPlayer
 
             double time = GetCorrectedTime();
             double playbackWindow = GetVocalScrollWindow();
+            if (UseExpandedLyrics())
+            {
+                playbackWindow *= _lyricsFont.Size / (double)font.Size;
+            }
 
             bool isGameStyle = (doVerticalChart || doRockBandChart) || doRockBandKaraoke;
             int hitboxPosition = isGameStyle ? HitboxVocalsX + (bmpHitboxVocals.Width / 2) : renderSize.Width;
 
-            var rowBg = GetLyricRowBackground(renderSize.Width, foreColor);
-            graphics.DrawImageUnscaled(rowBg, 0, posY - 1);
+            bool expanded = UseExpandedLyrics();
+
+            if (!expanded)
+            {
+                var rowBg = GetLyricRowBackground(
+                    renderSize.Width, backColor);
+
+                graphics.DrawImageUnscaled(
+                    rowBg, 0, posY - 1);
+            }
 
             int lyricCount = lyrics.Count;
 
@@ -17408,12 +25572,16 @@ namespace cPlayer
                 int left = (int)Math.Round(leftF);
 
                 string text = lyric.DisplayText.Replace("‿", " ");
-                using (var brush = new SolidBrush(Color.WhiteSmoke))
+                using (var brush = new SolidBrush(foreColor))
                 {
-                    graphics.DrawString(text, font, brush, new Point(left, posY - 6));
+                    graphics.DrawString(
+                    text, font, brush,
+                    new Point(left, expanded ? posY : posY - 6));
                 }          
             }
         }
+
+        private const double ExpandedLyricsLookAhead = 1.0;
 
         private void DrawLyricsKaraoke(
             IEnumerable<LyricPhrase> phrases,
@@ -17422,7 +25590,8 @@ namespace cPlayer
             Color foreColor,
             Color backColor,
             int posY,
-            Graphics graphics)
+            Graphics graphics,
+            bool useHarmonyColor = false)
         {
             if (phrases == null || lyrics == null)
                 return;
@@ -17434,20 +25603,42 @@ namespace cPlayer
                 return;
 
             double time = GetCorrectedTime();
-            var renderSize = activeRenderingResolution;                   
+            var renderSize = activeRenderingResolution;
 
-            var rowBg = GetLyricRowBackground(renderSize.Width, foreColor);
-            graphics.DrawImageUnscaled(rowBg, 0, posY - 1);
+            bool expanded = UseExpandedLyrics();
+
+            if (!expanded)
+            {
+                var rowBg = GetLyricRowBackground(
+                    renderSize.Width, backColor);
+
+                graphics.DrawImageUnscaled(
+                    rowBg, 0, posY - 1);
+            }
 
             LyricPhrase line = null;
             int phraseCount = phraseList.Count;
+
+            double lookAhead = expanded
+                ? ExpandedLyricsLookAhead
+                : 0.0;
 
             for (int i = 0; i < phraseCount; i++)
             {
                 var phrase = phraseList[i];
 
                 if (phrase.PhraseStart > time)
+                {
+                    // Preview the upcoming phrase only if
+                    // no phrase is currently being sung.
+                    if (line == null &&
+                        phrase.PhraseStart <= time + lookAhead)
+                    {
+                        line = phrase;
+                    }
+
                     break;
+                }
 
                 if (phrase.PhraseEnd >= time)
                     line = phrase;
@@ -17456,7 +25647,7 @@ namespace cPlayer
             if (line == null || string.IsNullOrEmpty(line.PhraseText))
                 return;
 
-            string full = ProcessLine(line.PhraseText, doWholeWordsLyrics).Replace("‿", " ");
+            string full = ProcessLine(line.PhraseText, doWholeWordsLyrics).Replace("‿", " ").Replace("#", "").Replace("^", "");
             if (string.IsNullOrEmpty(full))
                 return;
 
@@ -17477,38 +25668,78 @@ namespace cPlayer
                 sb.Append(lyr.Text);
             }
 
-            string highlight = ProcessLine(sb.ToString(), doWholeWordsLyrics).Replace("‿", " ");
-            if (string.IsNullOrEmpty(highlight))
-                return;
-
+            string highlight = ProcessLine(sb.ToString(), doWholeWordsLyrics).Replace("‿", " ").Replace("#", "").Replace("^", "");
+            
             var oldHint = graphics.TextRenderingHint;
-            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
-            using (var format = (StringFormat)StringFormat.GenericTypographic.Clone())
-            using (var fullBrush = new SolidBrush(Color.Gainsboro))
-            using (var highlightBrush = new SolidBrush(Color.White))
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+            try
             {
-                format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-                format.Trimming = StringTrimming.None;
+                using (var format = (StringFormat)StringFormat.GenericTypographic.Clone())
+                using (var fullBrush = new SolidBrush(expanded ? Color.Gray : Color.Gainsboro))
+                using (var highlightBrush = new SolidBrush(expanded ? (useHarmonyColor ? foreColor : Color.Gold)
+                        : Color.White))
+                {
+                    format.FormatFlags |=
+                        StringFormatFlags.MeasureTrailingSpaces;
 
-                SizeF fullSize = graphics.MeasureString(full, font, PointF.Empty, format);
-                float left = (renderSize.Width - fullSize.Width) / 2f;
-                float top = posY - 6;
+                    format.Trimming = StringTrimming.None;
 
-                graphics.DrawString(full, font, fullBrush, new PointF(left, top), format);
-                graphics.DrawString(highlight, font, highlightBrush, new PointF(left, top), format);
+                    Font drawFont = font;
+
+                    if (expanded)
+                    {
+                        drawFont = GetFittedLyricsFont(
+                            graphics,
+                            full,
+                            font,
+                            renderSize.Width * 0.94f,
+                            format);
+                    }
+
+                    SizeF fullSize = graphics.MeasureString(
+                        full,
+                        drawFont,
+                        PointF.Empty,
+                        format);
+
+                    float left =
+                        (renderSize.Width - fullSize.Width) / 2f;
+
+                    float top = posY - 6;
+
+                    if (expanded)
+                    {
+                        // Keep smaller fitted lyrics centered
+                        // within the original full-size row.
+                        top = posY +
+                            (font.GetHeight(graphics) -
+                             drawFont.GetHeight(graphics)) / 2f;
+                    }
+
+                    graphics.DrawString(
+                        full,
+                        drawFont,
+                        fullBrush,
+                        new PointF(left, top),
+                        format);
+
+                    if (!string.IsNullOrEmpty(highlight))
+                    {
+                        graphics.DrawString(
+                            highlight,
+                            drawFont,
+                            highlightBrush,
+                            new PointF(left, top),
+                            format);
+                    }
+                }
             }
-
-            graphics.TextRenderingHint = oldHint;
-        }
-
-        private void showLyrics_Click(object sender, EventArgs e)
-        {
-            if (lyricSelectorForm == null || lyricSelectorForm.IsDisposed)
+            finally
             {
-                lyricSelectorForm = new LyricSelector(this);
+                graphics.TextRenderingHint = oldHint;
             }
-            lyricSelectorForm.Show();
         }
 
         private void panelVisuals_DoubleClick(object sender, EventArgs e)
@@ -17722,7 +25953,7 @@ namespace cPlayer
             KV("Album", song.Album);
             KV("Track Number", song.Track);
             KV("Year", song.Year);
-            KV("Genre", song.Genre);
+            KV("Genre", isGuitarPraise ? "Christian Rock" : song.Genre);
             KV("Length", FormatTime(song.Length / 1000L));
             KV("Charter", string.IsNullOrWhiteSpace(song.Charter) ? "Unknown" : song.Charter.Trim());
             KV("Internal Name", song.InternalName);
@@ -17731,13 +25962,13 @@ namespace cPlayer
             KV("Has Pro Keys?", (song.hasProKeys) ? "Yes" : "No");
             KV("Audio Delay", song.AudioDelay == 0 ? "None" : song.AudioDelay.ToString(CultureInfo.InvariantCulture) + " ms");
             KV("Audio Offset", song.AudioOffset == 0 ? "None" : song.AudioOffset.ToString(CultureInfo.InvariantCulture) + " ms");
-            KV("Language(s)", song.Languages);
+            KV("Language(s)", string.IsNullOrEmpty(song.Languages) ? "Not specified": song.Languages);
 
             Section("Audio Channels");
             KV("Drums", song.ChannelsDrums);
             KV("Bass", song.ChannelsBass);
-            KV("Guitar", song.ChannelsGuitar);
-            KV("Keys", song.ChannelsKeys);
+            KV(isBandFuse ? "Lead" : "Guitar", song.ChannelsGuitar);
+            KV(isBandFuse ? "Rhythm" : "Keys", song.ChannelsKeys);
             KV("Vocals", song.ChannelsVocals);
             KV("Backing", song.ChannelsBacking);
             KV("Crowd", song.ChannelsCrowd);
@@ -17750,8 +25981,19 @@ namespace cPlayer
                 var solos = new List<string>();
 
                 if (MIDITools.MIDI_Chart.Drums.ChartedNotes.Count > 0) instruments.Add("D");
-                if (MIDITools.MIDI_Chart.Bass.ChartedNotes.Count > 0) instruments.Add("B");
-                if (MIDITools.MIDI_Chart.Guitar.ChartedNotes.Count > 0) instruments.Add("G");
+                if (isBandFuse || isRocksmith)
+                {
+                    if (MIDITools.MIDI_Chart.ProBass.ChartedNotes.Count > 0) instruments.Add("BG");
+                    if (MIDITools.MIDI_Chart.ProGuitar.ChartedNotes.Count > 0) instruments.Add("LG");
+                    if (MIDITools.MIDI_Chart.ProRhythm.ChartedNotes.Count > 0) instruments.Add("RG");
+                }
+                else
+                {
+                    if (MIDITools.MIDI_Chart.Bass.ChartedNotes.Count > 0) instruments.Add("B");
+                    if (MIDITools.MIDI_Chart.ProBass.ChartedNotes.Count > 0) instruments.Add("PB");
+                    if (MIDITools.MIDI_Chart.Guitar.ChartedNotes.Count > 0) instruments.Add("G");
+                    if (MIDITools.MIDI_Chart.ProGuitar.ChartedNotes.Count > 0) instruments.Add("PG");
+                }                
                 if (MIDITools.MIDI_Chart.Keys.ChartedNotes.Count > 0) instruments.Add("K");
                 if (MIDITools.MIDI_Chart.ProKeys.ChartedNotes.Count > 0) instruments.Add("PK");
                 if (MIDITools.MIDI_Chart.Vocals.ChartedNotes.Count > 0) instruments.Add("V");
@@ -17760,8 +26002,19 @@ namespace cPlayer
                 if (MIDITools.MIDI_Chart.Harm3.ChartedNotes.Count > 0) instruments.Add("H3");
 
                 if (MIDITools.MIDI_Chart.Drums.Solos.Count > 0) solos.Add("D");
-                if (MIDITools.MIDI_Chart.Bass.Solos.Count > 0) solos.Add("B");
-                if (MIDITools.MIDI_Chart.Guitar.Solos.Count > 0) solos.Add("G");
+                if (isBandFuse || isRocksmith)
+                {
+                    if (MIDITools.MIDI_Chart.ProBass.Solos.Count > 0) solos.Add("BG");
+                    if (MIDITools.MIDI_Chart.ProGuitar.Solos.Count > 0) solos.Add("LG");
+                    if (MIDITools.MIDI_Chart.ProRhythm.Solos.Count > 0) solos.Add("RG");
+                }
+                else
+                {
+                    if (MIDITools.MIDI_Chart.Bass.Solos.Count > 0) solos.Add("B");
+                    if (MIDITools.MIDI_Chart.ProBass.Solos.Count > 0) solos.Add("PB");
+                    if (MIDITools.MIDI_Chart.Guitar.Solos.Count > 0) solos.Add("G");
+                    if (MIDITools.MIDI_Chart.ProGuitar.Solos.Count > 0) solos.Add("PG");
+                }
                 if (MIDITools.MIDI_Chart.Keys.Solos.Count > 0) solos.Add("K");
                 if (MIDITools.MIDI_Chart.ProKeys.Solos.Count > 0) solos.Add("PK");
 
@@ -17811,7 +26064,7 @@ namespace cPlayer
 
         private void picRandom_MouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || lstPlaylist.Items.Count <= 1 || songExtractor.IsBusy || songPreparer.IsBusy) return;
+            if (e.Button != MouseButtons.Left || lstPlaylist.Items.Count <= 1 || songPreparer.IsBusy) return;
             DoShuffleSongs();
         }
 
@@ -17835,7 +26088,6 @@ namespace cPlayer
                 if (NextSongIndex > lstPlaylist.Items.Count - 1)
                 {
                     NextSongIndex = 0;
-                    DeleteUsedFiles(false);
                 }
 
                 var item = lstPlaylist.Items[NextSongIndex];
@@ -17977,9 +26229,40 @@ namespace cPlayer
         private void RenderVisuals(Size size, Graphics g)
         {
             screenSize = size;
-            if (!PlaybackTimer.Enabled || (!openSideWindow.Checked && secondScreen == null) || PlayingSong == null || WindowState == FormWindowState.Minimized
+            /*if (!PlaybackTimer.Enabled || (!openSideWindow.Checked && secondScreen == null) || PlayingSong == null || WindowState == FormWindowState.Minimized
                 || (_mediaPlayer.State == VLCState.Paused))
             {
+                return;
+            }*/
+            if (!PlaybackTimer.Enabled ||
+                (!openSideWindow.Checked && secondScreen == null) ||
+                PlayingSong == null ||
+                WindowState == FormWindowState.Minimized)
+            {
+                return;
+            }
+
+            //do karaoke mode
+            var synchronizedVisual = CurrentPreparedSong?.SynchronizedVisual;
+
+            if (synchronizedVisual != null)
+            {
+                double position = GetAudioSourcePosition(true);
+
+                if (position < 0)
+                {
+                    position = PlaybackSeconds -
+                        BassBuffer / 1000.0;
+                }
+
+                if (enableBTAVOffsetSync)
+                {
+                    position -= BTAVOffsetSync / 1000.0;
+                }
+
+                synchronizedVisual.Draw(
+                    g, size, Math.Max(0.0, position));
+
                 return;
             }
 
@@ -18039,9 +26322,9 @@ namespace cPlayer
             _renderedFrame = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
         }
 
-        private bool DoYargVideo()
+        public bool DoYargVideo()
         {
-            return yarg.Checked && !string.IsNullOrEmpty(CHVideoPath) && IsVideoPlayingOnAnyScreen();
+            return (yarg.Checked || ultraStarDeluxe.Checked) && !string.IsNullOrEmpty(CHVideoPath) && IsVideoPlayingOnAnyScreen();
         }
 
         private Bitmap _cachedVocalGlass;
@@ -18547,154 +26830,9 @@ namespace cPlayer
             {
                 DrawSpectrum(picPreview.Bounds, e.Graphics);
             }
-        }
+        }        
 
-        private void GetIntroOutroSilencePS()
-        {
-            IntroSilence = 0.0;
-            OutroSilence = 0.0;
-            if (!skipIntroOutroSilence.Checked || NextSong == null) return;
-            var OGGs = Directory.GetFiles(Path.GetDirectoryName(NextSong.Location), "*.ogg", SearchOption.TopDirectoryOnly);
-            if (!OGGs.Any()) return;
-            List<int> NextSongStreams;
-            int mixer;
-            if (!PrepMixerPC(OGGs, out mixer, out NextSongStreams)) goto ReleaseTempStreams;
-            foreach (var stream in NextSongStreams.Where(stream => stream != 0))
-            {
-                double newIntroSilence;
-                double newOutroSilence;
-                ProcessStreamForSilence(stream, out newIntroSilence, out newOutroSilence);
-                if (IntroSilence == 0.0 || newIntroSilence < IntroSilence) //we only want earliest instance of sound in all streams
-                {
-                    IntroSilence = newIntroSilence;
-                }
-                if (newOutroSilence > OutroSilence) //we only want latest instance of silence in all streams
-                {
-                    OutroSilence = newOutroSilence;
-                }
-            }
-        ReleaseTempStreams:
-            foreach (var stream in NextSongStreams)
-            {
-                Bass.BASS_StreamFree(stream);
-            }
-            Bass.BASS_StreamFree(mixer);
-        }
-
-        private void GetIntroOutroSilence()
-        {
-            IntroSilence = 0.0;
-            OutroSilence = 0.0;
-            if (!skipIntroOutroSilence.Checked || yarg.Checked || powerGig.Checked || bandFuse.Checked || fortNite.Checked || guitarHero.Checked) return;
-            ProcessStreamForSilence(BassMixer, out IntroSilence, out OutroSilence);
-        }
-
-        private void ProcessStreamForSilence(int bassMixer, out double intro, out double outro)
-        {
-            intro = 0.0;
-            outro = 0.0;
-
-            // Mixer output: 2ch float => 8 bytes per frame
-            const int channels = 2;
-            const int bytesPerFloat = 4;
-            const int bytesPerFrame = channels * bytesPerFloat; // 8
-
-            // We'll read floats, but BASS_ChannelGetData returns BYTES
-            var buffer = new float[50000];
-
-            // Always analyze from the start
-            Bass.BASS_ChannelSetPosition(bassMixer, 0, BASSMode.BASS_POS_BYTE);
-
-            long length = Bass.BASS_ChannelGetLength(bassMixer, BASSMode.BASS_POS_BYTE);
-            if (length <= 0) return;
-
-            try
-            {
-                // INTRO
-                long introBytes = 0;
-
-                while (true)
-                {
-                    int bytesRead = Bass.BASS_ChannelGetData(bassMixer, buffer, 40000 | (int)BASSData.BASS_DATA_FLOAT);
-                    if (bytesRead <= 0) break;
-
-                    int framesRead = bytesRead / bytesPerFrame;
-                    if (framesRead <= 0) break;
-
-                    int silentFrames = 0;
-
-                    for (int frame = 0; frame < framesRead; frame++)
-                    {
-                        int i = frame * channels;
-
-                        // Frame is silent only if BOTH channels are under threshold
-                        if (Math.Abs(buffer[i]) <= SilenceThreshold &&
-                            Math.Abs(buffer[i + 1]) <= SilenceThreshold)
-                        {
-                            silentFrames++;
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-
-                    introBytes += (long)silentFrames * bytesPerFrame;
-
-                    if (silentFrames < framesRead)
-                        break; // hit non-silence
-                }
-
-                intro = Bass.BASS_ChannelBytes2Seconds(bassMixer, introBytes);
-
-                // OUTRO
-                long outroStartBytes = length;
-                long pos = length;
-
-                while (pos > introBytes)
-                {
-                    // step back (keep aligned to frame boundary to avoid weirdness)
-                    pos = (pos < 200000) ? 0 : pos - 200000;
-                    pos -= (pos % bytesPerFrame);
-
-                    Bass.BASS_ChannelSetPosition(bassMixer, pos, BASSMode.BASS_POS_BYTE);
-
-                    int bytesRead = Bass.BASS_ChannelGetData(bassMixer, buffer, 200000 | (int)BASSData.BASS_DATA_FLOAT);
-                    if (bytesRead <= 0) break;
-
-                    int framesRead = bytesRead / bytesPerFrame;
-                    if (framesRead <= 0) break;
-
-                    int c = framesRead;
-
-                    // walk backward over silent frames
-                    while (c > 0)
-                    {
-                        int i = (c - 1) * channels;
-
-                        if (Math.Abs(buffer[i]) <= (SilenceThreshold / 2f) &&
-                            Math.Abs(buffer[i + 1]) <= (SilenceThreshold / 2f))
-                        {
-                            c--;
-                        }
-                        else
-                        {
-                            break;
-                        }
-                    }
-
-                    if (c <= 0)
-                        continue; // entire block is silent, step further back
-
-                    outroStartBytes = pos + (long)c * bytesPerFrame;
-                    break;
-                }
-
-                outro = Bass.BASS_ChannelBytes2Seconds(bassMixer, outroStartBytes);
-            }
-            catch
-            { }
-        }
+        
 
         private void updateDisplayType()
         {
@@ -18748,14 +26886,16 @@ namespace cPlayer
             if (Bass.BASS_ChannelIsActive(BassMixer) == BASSActive.BASS_ACTIVE_PAUSED)
             {
                 Bass.BASS_ChannelPlay(BassMixer, false);
-                if (_mediaPlayer.State == VLCState.Paused)
+                /*if (_mediaPlayer.State == VLCState.Paused)
                 {
                     _mediaPlayer.Play();
                 }
                 if (secondScreen != null && secondScreen._mediaPlayer.State == VLCState.Paused)
                 {
                     secondScreen._mediaPlayer.Play();
-                }
+                }*/
+                ResumeVideoPlayback();
+                secondScreen?.ResumeVideoPlayback();
                 UpdatePlaybackStuff();
             }
             else
@@ -18805,7 +26945,7 @@ namespace cPlayer
         private void picLoop_MouseClick(object sender, MouseEventArgs e)
         {
             if (sender != null && e.Button != MouseButtons.Left) return;
-            if (songExtractor.IsBusy || songPreparer.IsBusy) return;
+            if (songPreparer.IsBusy) return;
 
             picLoop.Tag = picLoop.Tag.ToString() == "loop" ? "noloop" : "loop";
             toolTip1.SetToolTip(picLoop, picLoop.Tag.ToString() == "loop" ? "Disable track looping" : "Enable track looping");
@@ -18821,12 +26961,15 @@ namespace cPlayer
             {
                 picLoop.Image = Resources.icon_loop_disabled1;
             }
+
+            playbackQueue.Invalidate();
+            RefreshUpcomingSong();
         }
 
         private void picShuffle_MouseClick(object sender, MouseEventArgs e)
         {
             if (sender != null && e.Button != MouseButtons.Left) return;
-            if (songExtractor.IsBusy || songPreparer.IsBusy) return;
+            if (songPreparer.IsBusy) return;
 
             picShuffle.Tag = picShuffle.Tag.ToString() == "shuffle" ? "noshuffle" : "shuffle";
             toolTip1.SetToolTip(picShuffle, picShuffle.Tag.ToString() == "shuffle" ? "Disable track shuffling" : "Enable track shuffling");
@@ -18842,6 +26985,9 @@ namespace cPlayer
             {
                 picShuffle.Image = Resources.icon_shuffle_disabled;
             }
+
+            playbackQueue.Invalidate();
+            RefreshUpcomingSong();
         }
 
         private void picNext_MouseClick(object sender, MouseEventArgs e)
@@ -18857,7 +27003,17 @@ namespace cPlayer
                 DoLoop();
                 return;
             }
+
+            if (GetSongActivator() != null &&
+                preloadEnabled &&
+                queuedSong != null)
+            {
+                _ = AdvancePreparedSongAsync();
+                return;
+            }
+
             randomizeBackgroundImage();
+
             GetNextSong();
         }
 
@@ -19105,7 +27261,7 @@ namespace cPlayer
             {
                 StopAllVideoPlayback();
             }
-            else if (yarg.Checked && !string.IsNullOrEmpty(CHVideoPath) && !IsVideoPlayingOnAnyScreen())
+            else if ((yarg.Checked || ultraStarDeluxe.Checked) && !string.IsNullOrEmpty(CHVideoPath) && !IsVideoPlayingOnAnyScreen())
             {
                 PlayCurrentVideo(CHVideoPath);
             }
@@ -19121,7 +27277,7 @@ namespace cPlayer
             {
                 StopAllVideoPlayback();
             }
-            if (yarg.Checked && !string.IsNullOrEmpty(CHVideoPath) && !IsVideoPlayingOnAnyScreen())
+            if ((yarg.Checked || ultraStarDeluxe.Checked) && !string.IsNullOrEmpty(CHVideoPath) && !IsVideoPlayingOnAnyScreen())
             {
                 PlayCurrentVideo(CHVideoPath);
             }
@@ -19305,121 +27461,68 @@ namespace cPlayer
 
         void ApplyFillAspectRatio()
         {
-            int w = videoView.ClientSize.Width;
-            int h = videoView.ClientSize.Height;
-            if (w <= 0 || h <= 0) return;
-            if (_mediaPlayer == null) return;
-
-            _pendingAspectRatio = $"{w}:{h}";
-
-            if (Interlocked.Exchange(ref _applyARInProgress, 1) == 1)
+            if (_mediaPlayer == null)
                 return;
 
-            var mp = _mediaPlayer;
-
-            Task.Run(() =>
-            {
-                try
-                {
-                    while (true)
-                    {
-                        var ar = _pendingAspectRatio;
-                        _pendingAspectRatio = null;
-                        if (string.IsNullOrEmpty(ar)) break;
-
-                        try { mp.AspectRatio = ar; } catch { }
-                        try { mp.Scale = 0; } catch { }
-                    }
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _applyARInProgress, 0);
-
-                    // If something came in after we released, run again
-                    if (!string.IsNullOrEmpty(_pendingAspectRatio))
-                        BeginInvoke((Action)(ApplyFillAspectRatio));
-                }
-            });
-        }
-
-        public void StartVideoPlayback(string videoPath, VideoPathType pathType, long videoTime)
-        {
-            if (doFocusMode) return;
             if (InvokeRequired)
             {
-                BeginInvoke((Action)(() => StartVideoPlayback(videoPath, pathType, videoTime)));
+                BeginInvoke((Action)(ApplyFillAspectRatio));
                 return;
             }
 
-            if (_mediaPlayer == null || string.IsNullOrEmpty(videoPath)) return;
+            int w = videoView.ClientSize.Width;
+            int h = videoView.ClientSize.Height;
+            
+            if (w <= 0 || h <= 0)
+                return;
 
-            // If already playing this video, just seek
-            if (_currentVideoPath == videoPath && _currentVideoType == pathType && _mediaPlayer.Media != null)
+            string ar = $"{w}:{h}";
+
+            QueueVlcOperation(() =>
             {
-                videoView.Visible = true;
-                if (_mediaPlayer.IsSeekable) _mediaPlayer.Time = videoTime;
-                if (!_mediaPlayer.IsPlaying) _mediaPlayer.Play();
-                VideoIsPlaying = true;
+                _mediaPlayer.AspectRatio = ar;
+                _mediaPlayer.Scale = 0;
+            });
+        }        
+
+        public void StartVideoPlayback(
+            string videoPath,
+            VideoPathType pathType,
+            long videoTime)
+        {
+            if (doFocusMode) return;
+
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)(() =>
+                    StartVideoPlayback(videoPath, pathType, videoTime)));
                 return;
             }
 
-            // UI bits first (cheap)
-            ApplyFillAspectRatio();
+            if (_mediaPlayer == null ||
+                string.IsNullOrEmpty(videoPath))
+                return;
+
             videoView.Visible = true;
             videoView.BringToFront();
 
-            // Capture references for the background work
-            var mp = _mediaPlayer;
-            var lib = _libVLC;
-            var vp = videoPath;
-            var vt = pathType;
-            var t = videoTime;
+            currentVideoPath = videoPath;
+            VideoIsPlaying = true;
 
-            Task.Run(() =>
+            ApplyFillAspectRatio();
+
+            QueueVlcOperation(() =>
             {
-                // New video: stop then set new Media (OFF the UI thread)
-                try { mp.Stop(); } catch { }
-
-                try
+                if (_currentVlcMedia == null ||
+                    _currentVideoPath != videoPath ||
+                    _currentVideoType != pathType)
                 {
-                    // Dispose previous media (safe-ish to do here)
-                    try { _currentMedia?.Dispose(); } catch { }
-                    _currentMedia = null;
-
-                    var from = (vt == VideoPathType.FromPath) ? FromType.FromPath : FromType.FromLocation;
-
-                    // Create + assign new media (keep it alive via _currentMedia field)
-                    var media = new Media(lib, vp, from, "input-repeat=1000");
-                    _currentMedia = media;
-
-                    try { mp.Media = media; } catch { }
-
-                    try { mp.Play(); } catch { }
-
-                    // Seek after play (often more reliable)
-                    try
-                    {
-                        if (mp.IsSeekable)
-                            mp.Time = t;
-                    }
-                    catch { }
+                    ReplaceVideoMedia(videoPath, pathType);
                 }
-                catch { }
 
-                // Update state back on the UI thread
-                try
-                {
-                    BeginInvoke((Action)(() =>
-                    {
-                        _currentVideoPath = vp;
-                        _currentVideoType = vt;
-                        VideoIsPlaying = true;
-                        currentVideoPath = vp;
-                    }));
-                }
-                catch { }
+                PlayLoadedVideo(videoTime);
             });
-        }
+        }        
 
         private Screen GetOtherScreen()
         {
@@ -19442,8 +27545,18 @@ namespace cPlayer
 
         private void enableSecondScreen_Click(object sender, EventArgs e)
         {
-            var videoShouldBeVisible = (yarg.Checked || doRockBandChart) && IsVideoPlayingOnAnyScreen();
-            var videoPath = yarg.Checked && !string.IsNullOrWhiteSpace(CHVideoPath) && File.Exists(CHVideoPath) ? CHVideoPath : currentVideoPath;
+            bool isSongVideo = yarg.Checked || ultraStarDeluxe.Checked;
+
+            var videoShouldBeVisible =
+                (isSongVideo || doRockBandChart) &&
+                IsVideoPlayingOnAnyScreen();
+
+            var videoPath =
+                isSongVideo &&
+                !string.IsNullOrWhiteSpace(CHVideoPath) &&
+                File.Exists(CHVideoPath)
+                    ? CHVideoPath
+                    : currentVideoPath;
 
             if (enableSecondScreen.Checked)
             {
@@ -19554,14 +27667,34 @@ namespace cPlayer
 
         private long GetBASSTimeForVideo()
         {
-            var mixerState = Bass.BASS_ChannelIsActive(BassMixer);
-            if (mixerState != BASSActive.BASS_ACTIVE_PLAYING) return 0;
+            if (PlayingSong == null)
+                return 0;
 
-            long pos = Bass.BASS_ChannelGetPosition(BassMixer);
-            double audioMs = Bass.BASS_ChannelBytes2Seconds(BassMixer, pos) * 1000.0;
-            long finalPosition = (long)audioMs + Parser.Songs[0].VideoStartTime;
-            return finalPosition;
+            double time = PlaybackSeconds * 1000.0;
+
+            // Compensate for audio buffering.
+            time -= BassBuffer;
+
+            // Compensate for Bluetooth audio latency.
+            if (enableBTAVOffsetSync)
+            {
+                time -= BTAVOffsetSync;
+            }
+
+            // Apply the video-specific synchronization offset.
+            if (Parser.Songs != null && Parser.Songs.Count > 0)
+            {
+                time += Parser.Songs[0].VideoStartTime;
+                time -= Parser.Songs[0].AudioOffset;
+            }
+
+            return (long)Math.Round(time);
         }
+
+        private readonly System.Diagnostics.Stopwatch _videoSyncClock =
+    System.Diagnostics.Stopwatch.StartNew();
+
+        private const int VideoSyncInterval = 500;            
 
         public void ClickEnableBackgroundImage()
         {
@@ -19589,7 +27722,7 @@ namespace cPlayer
                 txtSearch.Invoke(new MethodInvoker(() => txtSearch.Text = strSearchPlaylist));
                 if (lstPlaylist.Items.Count != StaticPlaylist.Count)
                 {
-                    ReloadPlaylist(Playlist, true, true, false);
+                    ReloadPlaylist(Playlist, true, true);
                 }
                 if (PlayingSong == null) return;
                 UpdateHighlights();
@@ -19599,101 +27732,101 @@ namespace cPlayer
         private void pic2020s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic2020s.Cursor == Cursors.No) return;
+            if (pic2020s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable2020s = !enable2020s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void pic2010s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic2010s.Cursor == Cursors.No) return;
+            if (pic2010s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable2010s = !enable2010s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void pic2000s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic2000s.Cursor == Cursors.No) return;
+            if (pic2000s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable2000s = !enable2000s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void pic1990s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic1990s.Cursor == Cursors.No) return;
+            if (pic1990s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable1990s = !enable1990s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void pic1980s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic1980s.Cursor == Cursors.No) return;
+            if (pic1980s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable1980s = !enable1980s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void pic1970s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic1970s.Cursor == Cursors.No) return;
+            if (pic1970s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable1970s = !enable1970s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void pic1960s_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (pic1960s.Cursor == Cursors.No) return;
+            if (pic1960s.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enable1960s = !enable1960s;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void picOldies_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (picOldies.Cursor == Cursors.No) return;
+            if (picOldies.Cursor != Cursors.Hand) return;
             picFavorites.Image = Resources.favorites_disabled;
             enableFavorites = false;
             enableOldies = !enableOldies;
             DisableSortByImages();
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void picFavorites_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            if (picFavorites.Cursor == Cursors.No) return;
+            if (picFavorites.Cursor != Cursors.Hand) return;
             enableFavorites = !enableFavorites;
             DisableSortByImages();
 
             if (!enableFavorites)
             {
-                ReloadPlaylist(Playlist, true, true, false);
+                ReloadPlaylist(Playlist, true, true);
                 return;
             }
 
@@ -19796,7 +27929,7 @@ namespace cPlayer
         {
             if (e.Button != MouseButtons.Left) return;
             if (txtSearch.Text == strSearchPlaylist || Playlist.Count == 0) return;
-            ReloadPlaylist(Playlist, true, true, false);
+            ReloadPlaylist(Playlist, true, true);
         }
 
         private void picGenres_MouseClick(object sender, MouseEventArgs e)
@@ -19868,8 +28001,8 @@ namespace cPlayer
                 toolTip1.SetToolTip(picSecondScreen, "Click to enable second screen");
             }
             enableSecondScreen.PerformClick();
-        }
-         
+        }        
+
         private void PlayCurrentVideo(string videoPath)
         {
             long time = 0;
@@ -19893,6 +28026,7 @@ namespace cPlayer
 
         public void ChangeRBStyleBackground()
         {
+            if (CurrentPreparedSong?.SynchronizedVisual != null) return;
             if (!doRockBandChart || !PlaybackTimer.Enabled) return;
             if (DoYargVideo()) return;
             if (yarg.Checked && !string.IsNullOrEmpty(CHVideoPath))
@@ -20037,7 +28171,7 @@ namespace cPlayer
 
         public void ClickBackgroundImages()
         {
-            if (DoYargVideo()) return;
+            //if (DoYargVideo()) return;
             enableYARGCHVideos = false;
             doBackgroundImages = true;
             changedBackground = false;
@@ -20050,7 +28184,7 @@ namespace cPlayer
 
         public void ClickFocusMode(bool enable)
         {
-            if (DoYargVideo()) return;
+            //if (DoYargVideo()) return;
             enableYARGCHVideos = false;
             doBackgroundImages = false;
             doAnimatedSpectrum = false;
@@ -20199,7 +28333,7 @@ namespace cPlayer
         {
             if (audioMixerForm == null || audioMixerForm.IsDisposed)
             {
-                audioMixerForm = new AudioMixer(this, PlayingSong);
+                audioMixerForm = new AudioMixer(this, PlayingSong, bandFuse.Checked || rockSmith.Checked);
             }
             audioMixerForm.Show();
         }
@@ -20322,6 +28456,90 @@ namespace cPlayer
                 stageKit.TurnFogOff();
             }
         }
+
+        private async void default045ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                long040fToolStripMenuItem.Checked = false;
+                longer035fToolStripMenuItem.Checked = false;
+                short050fToolStripMenuItem.Checked = false;
+                shorter055fToolStripMenuItem.Checked = false;
+                default045ToolStripMenuItem.Checked = true;
+                HighwayAngleFactor = 0.45f;
+                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
+            }
+            catch { }
+        }
+
+        private async void long040fToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                default045ToolStripMenuItem.Checked = false;
+                longer035fToolStripMenuItem.Checked = false;
+                short050fToolStripMenuItem.Checked = false;
+                shorter055fToolStripMenuItem.Checked = false;
+                long040fToolStripMenuItem.Checked = true;
+                HighwayAngleFactor = 0.40f;
+                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
+            }
+            catch { }
+        }
+
+        private async void longer035fToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                default045ToolStripMenuItem.Checked = false;
+                long040fToolStripMenuItem.Checked = false;
+                short050fToolStripMenuItem.Checked = false;
+                shorter055fToolStripMenuItem.Checked = false;
+                longer035fToolStripMenuItem.Checked = true;
+                HighwayAngleFactor = 0.35f;
+                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
+            }
+            catch { }
+        }
+
+        private async void short050fToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                default045ToolStripMenuItem.Checked = false;
+                long040fToolStripMenuItem.Checked = false;
+                longer035fToolStripMenuItem.Checked = false;
+                shorter055fToolStripMenuItem.Checked = false;
+                short050fToolStripMenuItem.Checked = true;
+                HighwayAngleFactor = 0.50f;
+                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
+            }
+            catch { }
+        }
+
+        private async void shorter055fToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                default045ToolStripMenuItem.Checked = false;
+                long040fToolStripMenuItem.Checked = false;
+                longer035fToolStripMenuItem.Checked = false;
+                short050fToolStripMenuItem.Checked = false;
+                shorter055fToolStripMenuItem.Checked = true;
+                HighwayAngleFactor = 0.55f;
+                await DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
+            }
+            catch { }
+        }
+
+        private void creditsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (changeLogForm == null || changeLogForm.IsDisposed)
+            {
+                changeLogForm = new ChangeLog(true);
+            }
+            changeLogForm.Show();
+        }
     }
 
     public class ActiveWord
@@ -20427,6 +28645,7 @@ namespace cPlayer
         public string yargPath { get; set; }
         public string Languages { get; set; }
         public int VocalParts { get; set; }
+        public bool isSoundSystem { get; set; }
     }
 
     public static class MathHelper

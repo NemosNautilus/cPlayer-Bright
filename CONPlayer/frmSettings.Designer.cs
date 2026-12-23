@@ -778,6 +778,7 @@
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Text = "Display Settings";
             this.TopMost = true;
+            this.Shown += new System.EventHandler(this.frmSettings_Shown);
             this.tabSettings.ResumeLayout(false);
             this.tabKaraokeModern.ResumeLayout(false);
             this.groupBox2.ResumeLayout(false);

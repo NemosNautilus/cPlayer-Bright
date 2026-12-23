@@ -21,6 +21,8 @@ namespace cPlayer
             public int Tick;
             public string Type;
             public string Value;
+            public int VocalLength = -1;
+            public int VocalPitch = -1;
         }
 
         class ChartData
@@ -43,7 +45,7 @@ namespace cPlayer
             public List<ChartEvent> Lyrics = new List<ChartEvent>();
         }
 
-        public static MidiEventCollection ConvertChartToMidi(string chartPath)
+        public static MidiEventCollection ConvertChartToMidi(string chartPath, bool isSoundSystem)
         {
             var chart = ParseChart(chartPath);
             var midi = new MidiEventCollection(1, chart.Resolution);
@@ -58,7 +60,7 @@ namespace cPlayer
                     break;
                 }
             }
-            int offsetTicks = (int)(chart.Resolution * (bpm / 60.0) * 1.85);
+            int offsetTicks = isSoundSystem ? (int)(chart.Resolution * (bpm / 60.0) * 1.85) : 0;
 
             var track0 = new List<MidiEvent>();
             int lastTick = 0;
@@ -351,17 +353,61 @@ namespace cPlayer
             for (int i = 0; i < chart.Events.Count; i++)
             {
                 var evt = chart.Events[i];
-                if (evt.Type == "E" && evt.Value.StartsWith("lyric "))
+
+                if (evt.Type != "E" ||
+                    !evt.Value.StartsWith("lyric "))
                 {
-                    string text = evt.Value.Substring(6).Trim('"');
-                    string rbLyric = text + "#";
-                    int tick = evt.Tick + offsetTicks;
-                    int nextTick = (i + 1 < chart.Events.Count) ? chart.Events[i + 1].Tick + offsetTicks : tick + chart.Resolution / 4;
-                    int duration = Math.Max(chart.Resolution / 8, nextTick - tick - chart.Resolution / 8);
-                    vocalTrack.Add(new TextEvent(rbLyric, MetaEventType.Lyric, tick));
-                    vocalTrack.Add(new NoteOnEvent(tick, 1, 60, 100, duration));
-                    vocalTrack.Add(new NoteEvent(tick + duration, 1, MidiCommandCode.NoteOff, 60, 0));
+                    continue;
                 }
+
+                string text = evt.Value.Substring(6).Trim('"').Replace("^", ""); ;
+                int tick = evt.Tick + offsetTicks;
+
+                int pitch;
+                int duration;
+                string rbLyric;
+
+                if (evt.VocalLength > 0 &&
+                    evt.VocalPitch >= 36 &&
+                    evt.VocalPitch <= 84)
+                {
+                    // Sound System authored vocal data.
+                    pitch = evt.VocalPitch;
+                    duration = evt.VocalLength;
+                    rbLyric = text;
+
+                    // Tentative conversion of Sound System
+                    // talkie notation to Rock Band notation.
+                    if (rbLyric.StartsWith("#"))
+                    {
+                        rbLyric = rbLyric.Substring(1) + "#";
+                    }
+                }
+                else
+                {
+                    // Preserve existing behavior for ordinary charts.
+                    pitch = 60;
+
+                    int nextTick = (i + 1 < chart.Events.Count)
+                        ? chart.Events[i + 1].Tick + offsetTicks
+                        : tick + chart.Resolution / 4;
+
+                    duration = Math.Max(
+                        chart.Resolution / 8,
+                        nextTick - tick - chart.Resolution / 8);
+
+                    rbLyric = text + "#";
+                }
+
+                vocalTrack.Add(new TextEvent(
+                    rbLyric, MetaEventType.Lyric, tick));
+
+                vocalTrack.Add(new NoteOnEvent(
+                    tick, 1, pitch, 100, duration));
+
+                vocalTrack.Add(new NoteEvent(
+                    tick + duration, 1,
+                    MidiCommandCode.NoteOff, pitch, 0));
             }
 
             vocalTrack.Sort((a, b) => a.AbsoluteTime.CompareTo(b.AbsoluteTime));
@@ -383,6 +429,7 @@ namespace cPlayer
 
             foreach (var note in notesExpert)
             {
+                if (note.Number == 7) continue;
                 int pitch = basePitchExpert + note.Number;
                 int tick = note.Tick + offsetTicks;
                 int length = Math.Max(resolution / 8, note.Length);
@@ -391,6 +438,7 @@ namespace cPlayer
             }
             foreach (var note in notesHard)
             {
+                if (note.Number == 7) continue;
                 int pitch = basePitchHard + note.Number;
                 int tick = note.Tick + offsetTicks;
                 int length = Math.Max(resolution / 8, note.Length);
@@ -399,6 +447,7 @@ namespace cPlayer
             }
             foreach (var note in notesMedium)
             {
+                if (note.Number == 7) continue;
                 int pitch = basePitchMedium + note.Number;
                 int tick = note.Tick + offsetTicks;
                 int length = Math.Max(resolution / 8, note.Length);
@@ -407,6 +456,7 @@ namespace cPlayer
             }
             foreach (var note in notesEasy)
             {
+                if (note.Number == 7) continue;
                 int pitch = basePitchEasy + note.Number;
                 int tick = note.Tick + offsetTicks;
                 int length = Math.Max(resolution / 8, note.Length);
@@ -425,6 +475,7 @@ namespace cPlayer
             var data = new ChartData();
             string currentSection = null;
             var regex = new Regex("(\\d+) = ([A-Z]+) ?(?:\"?([^\"]*)\"?)?");
+            var vocalRegex = new Regex(@"^(\d+)\s*=\s*E\s+""lyric\s+([^""]*)""\s+(\d+)\s+(-?\d+)\s*$", RegexOptions.Compiled);
 
             foreach (var rawLine in lines)
             {
@@ -447,6 +498,24 @@ namespace cPlayer
                     if (line == "{" || line == "}" || currentSection == null)
                         continue;
 
+                    if (currentSection == "Events")
+                    {
+                        var vocalMatch = vocalRegex.Match(line);
+
+                        if (vocalMatch.Success)
+                        {
+                            data.Events.Add(new ChartEvent
+                            {
+                                Tick = int.Parse(vocalMatch.Groups[1].Value),
+                                Type = "E",
+                                Value = "lyric " + vocalMatch.Groups[2].Value,
+                                VocalLength = int.Parse(vocalMatch.Groups[3].Value),
+                                VocalPitch = int.Parse(vocalMatch.Groups[4].Value)
+                            });
+
+                            continue;
+                        }
+                    }
                     if (regex.IsMatch(line))
                     {
                         var match = regex.Match(line);

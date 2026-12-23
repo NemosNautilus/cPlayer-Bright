@@ -169,19 +169,22 @@ namespace cPlayer
             button1.BackColor = enabledSubColor;
             tabSettings.SelectedTab = tabKaraokeModern;
             mainForm.ClickClassicKaraokeMode();
-            radioSolidColor.Checked = mainForm.doSolidColorBackground;
-            radioStatic.Checked = mainForm.doStaticBackground2;
-            radioAnimated.Checked = mainForm.doAnimatedBackground2;
+            radioSolidColor.Checked = mainForm.doSolidColorBackground && !mainForm.DoYargVideo();
+            radioStatic.Checked = mainForm.doStaticBackground2 && !mainForm.DoYargVideo();
+            radioAnimated.Checked = mainForm.doAnimatedBackground2 && !mainForm.DoYargVideo();
+            radioSolidColor.Enabled = !mainForm.DoYargVideo();
+            radioStatic.Enabled = !mainForm.DoYargVideo();
+            radioAnimated.Enabled = !mainForm.DoYargVideo();
             radioDefault.Checked = !mainForm.doForceSoloVocals && !mainForm.doForceTwoPartHarmonies;
             radioForceHarmonies.Checked = mainForm.doForceTwoPartHarmonies;
             radioForceSolo.Checked = mainForm.doForceSoloVocals;
             if (!radioDefault.Checked && !radioForceSolo.Checked && !radioForceHarmonies.Checked)
             {
-                radioDefault.Checked = true;
+                radioDefault.Checked = true && !mainForm.DoYargVideo();
             }
             if (!radioSolidColor.Checked && !radioStatic.Checked & !radioAnimated.Checked)
             {
-                radioSolidColor.Checked = true;
+                radioSolidColor.Checked = true && !mainForm.DoYargVideo();
             }
             mainForm.doSolidColorBackground = radioSolidColor.Checked;
             mainForm.doStaticBackground2 = radioStatic.Checked;
@@ -212,12 +215,14 @@ namespace cPlayer
             button3.BackColor = enabledSubColor;
             tabSettings.SelectedTab = tabKaraokeRB;
             mainForm.ClickRockBandKaraoke();
-            radioBGAnimated.Checked = mainForm.doAnimatedBackground;
-            radioBGStatic.Checked = mainForm.doStaticBackground;
+            radioBGAnimated.Checked = mainForm.doAnimatedBackground && !mainForm.DoYargVideo();
+            radioBGStatic.Checked = mainForm.doStaticBackground && !mainForm.DoYargVideo();
             if (!radioBGAnimated.Checked && !radioBGStatic.Checked)
             {
-                radioBGAnimated.Checked = true;
+                radioBGAnimated.Checked = true && !mainForm.DoYargVideo();
             }
+            radioBGAnimated.Enabled = !mainForm.DoYargVideo();
+            radioBGStatic.Enabled = !mainForm.DoYargVideo();
             mainForm.doAnimatedBackground = radioBGAnimated.Checked;
             mainForm.doStaticBackground = radioBGStatic.Checked;
         }
@@ -228,10 +233,10 @@ namespace cPlayer
             button1.BackColor = enabledSubColor;
             tabSettings.SelectedTab = tabVisualsRB;
             mainForm.ClickRBStyle();
-            radioBGVideos.Checked = mainForm.doUseBackgroundVideos;
+            radioBGVideos.Checked = mainForm.doUseBackgroundVideos || mainForm.DoYargVideo();
             radioBGImages.Checked = mainForm.doBackgroundImages;
             chkFocusMode.Checked = mainForm.doFocusMode;
-            radioAnimSpectrum.Checked = mainForm.doAnimatedSpectrum;
+            radioAnimSpectrum.Checked = mainForm.doAnimatedSpectrum && !mainForm.DoYargVideo();
             chkColorful.Checked = mainForm.doSpectrumColors;
             if (!radioBGVideos.Checked && !radioBGImages.Checked && !radioAnimSpectrum.Checked)
             {
@@ -241,6 +246,10 @@ namespace cPlayer
             {
                 groupBox4.Enabled = false;               
             }
+            radioBGVideos.Enabled = !mainForm.DoYargVideo();
+            radioBGImages.Enabled = !mainForm.DoYargVideo();
+            radioAnimSpectrum.Enabled = !mainForm.DoYargVideo();
+            chkColorful.Enabled = !mainForm.DoYargVideo();
         }
 
         private void EnableVerticalVisuals()
@@ -320,6 +329,7 @@ namespace cPlayer
             } 
             else
             {
+                isChangingMode = true;
                 EnableRBVisuals();
             }
         }
@@ -442,9 +452,9 @@ namespace cPlayer
 
         private void EnableDisableRadioButtons(bool enable)
         {
-            radioBGImages.Enabled = enable;
-            radioBGVideos.Enabled = enable;
-            radioAnimSpectrum.Enabled = enable;
+            radioBGImages.Enabled = enable && !mainForm.DoYargVideo();
+            radioBGVideos.Enabled = enable && !mainForm.DoYargVideo();
+            radioAnimSpectrum.Enabled = enable && !mainForm.DoYargVideo();            
         }
 
         private void radioBGImages_CheckedChanged(object sender, EventArgs e)
@@ -602,27 +612,50 @@ namespace cPlayer
 
         private async void chkFocusMode_CheckedChanged(object sender, EventArgs e)
         {
+            if (isChangingMode)
+                return;
+
             try
-            {                
-                groupBox4.Enabled = !chkFocusMode.Checked;
-                if (chkFocusMode.Checked)
+            {
+                isChangingMode = true;
+
+                bool focusMode = chkFocusMode.Checked;
+
+                if (focusMode)
                 {
-                    isChangingMode = true;
-                    radioBGVideos.Checked = false;
-                    radioBGImages.Checked = false;
-                    radioAnimSpectrum.Checked = false;
-                    isChangingMode = false;
+                    mainForm.VideoWasPlaying = mainForm.DoYargVideo();
                 }
-                mainForm.ClickFocusMode(chkFocusMode.Checked);
+
+                // Apply Focus Mode before evaluating background availability.
+                mainForm.ClickFocusMode(focusMode);
+
+                bool enableBackgroundOptions =
+                    !focusMode && !mainForm.DoYargVideo();
+
+                radioBGVideos.Enabled = enableBackgroundOptions;
+                radioBGImages.Enabled = enableBackgroundOptions;
+                radioAnimSpectrum.Enabled = enableBackgroundOptions;
+                chkColorful.Enabled = enableBackgroundOptions;
+
+                UpdateLabels(enableBackgroundOptions);
+
                 await mainForm.DrawRockBandStyleAsync(null, true).ConfigureAwait(true);
-                await Task.Delay(1000).ConfigureAwait(true);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    "Focus Mode: " + ex.ToString());
+            }
+            finally
+            {
+                isChangingMode = false;
+            }
         }
 
         private void lblRandomVideo_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            if (mainForm.DoYargVideo()) return;
             mainForm.doUseBackgroundVideosLast = false;
             mainForm.ChangeRBStyleBackground();
         }
@@ -630,6 +663,7 @@ namespace cPlayer
         private void lblRandomImage_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            if (mainForm.DoYargVideo()) return;
             mainForm.doUseBackgroundImagesLast = false;
             mainForm.ChangeRBStyleBackground();
         }
@@ -642,6 +676,21 @@ namespace cPlayer
         private void btnFullScreen_Click(object sender, EventArgs e)
         {
             mainForm.doResizeVisuals();
+        }
+
+        private void frmSettings_Shown(object sender, EventArgs e)
+        {
+            btnVisualizer.Enabled = !mainForm.DoYargVideo();
+            btnAlbumArt.Enabled = !mainForm.DoYargVideo();
+            UpdateLabels(!mainForm.DoYargVideo());
+        }
+
+        private void UpdateLabels(bool enabled)
+        {
+            lblRandomImage.Enabled = enabled;
+            lblRandomImage.Cursor = lblRandomImage.Enabled ? Cursors.Hand : Cursors.No;
+            lblRandomVideo.Enabled = lblRandomImage.Enabled;
+            lblRandomVideo.Cursor = lblRandomImage.Cursor;
         }
     }
 }

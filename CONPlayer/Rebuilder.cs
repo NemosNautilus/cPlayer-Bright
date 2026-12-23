@@ -80,7 +80,7 @@ namespace cPlayer
                         if (xFile.ExtractToFile(tempPath))
                         {
                             MIDITools.Initialize(false);
-                            if (MIDITools.ReadMIDIFile(tempPath, 170, true))
+                            if (MIDITools.ReadMIDIFile(tempPath, 170, true, false))
                             {
                                 bpm = MIDITools.MIDIInfo.AverageBPM;
                             }
