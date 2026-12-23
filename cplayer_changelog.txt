@@ -1,3 +1,105 @@
+v6.2.0
+
+THE BEATLES, PRO GUITAR AND PRO BASS, SEAMLESS PLAYBACK, KARAOKE, AND MUCH MORE!
+
+THE BEATLES: ROCK BAND
+- Added support for original encrypted disc and DLC songs in Xbox 360 CON/LIVE and PS3 PKG formats.
+- Improved DTA parsing to accommodate The Beatles: Rock Band metadata.
+
+ROCK BAND
+- Added Pro Guitar and Pro Bass visualizations for Rock Band 3 songs.
+- Improved Xbox 360 and PS3 album artwork conversion, eliminating the dependency on nvdecompress.
+- Improved Wii song scanning and metadata parsing.
+- Improved compatibility with nonstandard DTA formatting across all supported Rock Band releases.
+
+GUITAR HERO WORLD TOUR: DEFINITIVE EDITION
+- Added full instrument chart and karaoke support using GHWTDE2MIDI, a standalone converter developed from AddyMills' Honeycomb and GH-Toolkit projects.
+- Optimized FSB audio decryption and MP3 extraction, significantly reducing song loading times.
+
+POWER GIG: RISE OF THE SIXSTRING
+- Added full instrument chart and karaoke support, made possible by Onyxite's documentation and reverse-engineering efforts.
+- Implemented native multichannel XMA playback through vgmstream and BASS, eliminating XMASH, ToWAV and intermediate audio files while significantly reducing loading times and disk usage.
+
+BANDFUSE: ROCK LEGENDS
+- Implemented native CLT audio playback using libopus and BASS, with independent muting of all six audio stems, including lead and rhythm guitars.
+- Added native metadata parsing, XPR2 album artwork conversion and selective STFS extraction.
+- Eliminated SongFuse, intermediate WAV files and other external processing executables.
+- Added Pro Guitar (Lead and Rhythm), Pro Bass and karaoke visualizations.
+- Special thanks to PikminGuts92 and the BFForever project for their reverse-engineering efforts and source code.
+
+ROCKSMITH 2014
+- Completely overhauled PSARC processing with native archive reading, selective asset extraction and improved JSON metadata parsing.
+- Added direct metadata scanning without file extraction, significantly reducing scanning times and disk usage.
+- Implemented native WEM audio playback through vgmstream and BASS, along with native DDS album artwork conversion, eliminating external Rocksmith processing tools.
+- Added karaoke, pitched vocal, Pro Guitar (Lead and Rhythm) and Pro Bass visualizations.
+- Improved karaoke rendering for songs containing unusually long vocal phrases.
+
+ROCKSMITH
+- Added support for the original Rocksmith (2012 PC release) .dat files, including the playback and visualization features implemented for Rocksmith 2014.
+
+ROCK REVOLUTION
+- Added support for original Xbox 360 song files (.lua), including pro drums, guitar and bass charts (requires ffmpeg.exe installed to PATH)
+- Added native song metadata parsing and automatic album artwork retrieval.
+
+GUITAR PRAISE
+- Added support for original PC song files (.xml/.dpo), including guitar and bass charts and synchronized lyrics. Special thanks to PikminGuts92 for making this integration possible.
+
+ULTRASTAR DELUXE
+- Added support for native UltraStar Deluxe (.txt) songs, including pitched vocals, karaoke and up to three-part harmonies.
+- Supports both combined audio and separate vocal and instrumental tracks, as well as synchronized music videos.
+
+KARAOKE – MP3+G
+- Added native karaoke support for paired .cdg/.mp3 files and ZIP archives.
+
+SOUND SYSTEM
+- Improved vocal visualization with pitched vocals and original note durations, thanks to AddyMills' insight.
+- Improved synchronization of audio, instrument charts, lyrics and background videos.
+- Added support for keyboard audio stems.
+
+FORTNITE FESTIVAL
+- Overhauled M4A audio playback with lossless repackaging into Ogg Opus for native playback and seeking through BASSOPUS.
+- Eliminated SharpMP4 and intermediate WAV files, significantly reducing song loading times and disk usage.
+
+ROCK BAND 4 (PS4)
+- Added support for individual songs in FPKG (.pkg) format. Multi-song packages can now be depacked using Nautilus's Quick Pack Editor.
+- Expanded LibForge's PS4 MIDI format compatibility to accommodate revisions 0x0D, 0x0E and others. These modifications are intended for cPlayer and Nautilus and may affect external Rock Band 3 CON creation workflows.
+
+YARG / CLONE HERO / FRET SMASHER
+- Improved support for .yargsong, .sng, song.ini and extracted Rock Band song formats.
+- Improved support for encrypted YARG .yarg_mogg audio.
+- Improved INI metadata parsing and handling of malformed or nonstandard metadata values.
+- Improved automatic background video extraction and synchronized playback.
+
+PLAYBACK AND PERFORMANCE
+- Completely overhauled the song preparation and playback architecture across all supported games and formats.
+- Added automatic background preloading of the next song during both sequential and shuffled playback, dramatically reducing transition times.
+- Added optional automatic detection and skipping of intro and outro silence across all supported audio formats.
+- Improved multichannel audio seeking, duration detection and playback reliability.
+- Implemented independent temporary workspaces for prepared songs, improving resource management and preventing conflicts between currently playing and upcoming songs.
+- Significantly reduced playback interruptions caused by album artwork processing.
+
+INSTRUMENT CHART VISUALIZATIONS
+- Added adjustable highway perspective with five user-selectable viewing angles.
+- Improved three-dimensional perspective projection for notes, sustains, beat markers and instrument highways.
+- Improved automatic fallback between Pro and standard instrument charts based on available song data, without changing the user's preferences.
+- Improved chart rendering performance through additional caching and rendering optimizations.
+
+MISCELLANEOUS
+- Optimized album artwork blurring, substantially reducing processing times.
+- Moved additional artwork processing operations off the UI thread.
+- Extensively refactored the codebase, removing obsolete playback paths, redundant methods and legacy code.
+- Added automatic retrieval of missing album artwork through Apple's iTunes API. Artwork matching may occasionally return alternate releases or compilations.
+- Added expanded, progressively highlighted karaoke lyrics in Rock Band visualization mode when vocal charts are disabled.
+- Improved lyric processing, including syllable spacing, forced hyphenation and talkie markers.
+- Overhauled video playback management, looping, seeking, audio synchronization and transitions between the main and pop-out screens.
+- Fixed several .chart-to-MIDI conversion issues affecting Clone Hero and Sound System songs.
+- Improved Focus Mode and background handling.
+- Implemented numerous instrument chart rendering improvements and performance optimizations.
+- Updated nautilusFREE, integrated SCEllSharp (thanks to InvoxiPlayGames), and removed numerous redundant dependencies and executables.
+- Numerous additional bug fixes, performance optimizations and quality-of-life improvements.
+
+----------
+
 v6.1.1
 
 Sound System is out and cPlayer is getting a minor update to accommodate the latest game in the rhythm community
